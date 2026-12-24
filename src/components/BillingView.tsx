@@ -288,27 +288,27 @@ export function BillingView({
 
                 {/* Concrete Limits */}
                 <div className="space-y-1.5 font-mono text-xs text-slate-700 dark:text-slate-300 tabular-nums">
-                  <div className="flex justify-between">
-                    <span className="text-slate-600 dark:text-slate-400">
+                  <div className="flex justify-between gap-2">
+                    <span className="min-w-0 text-slate-600 dark:text-slate-400">
                       {t.billing.monthlyQuota}
                     </span>
-                    <span>
+                    <span className="shrink-0 text-right">
                       {tierMinutes} {t.common.minutes}
                     </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600 dark:text-slate-400">
+                  <div className="flex justify-between gap-2">
+                    <span className="min-w-0 text-slate-600 dark:text-slate-400">
                       {t.billing.speakerChannels}
                     </span>
-                    <span>
+                    <span className="shrink-0 text-right">
                       {tier.maxChannels} {t.common.channels}
                     </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600 dark:text-slate-400">
+                  <div className="flex justify-between gap-2">
+                    <span className="min-w-0 text-slate-600 dark:text-slate-400">
                       {t.billing.projectsArchive}
                     </span>
-                    <span>{localized.maxSavedProjects}</span>
+                    <span className="shrink-0 text-right">{localized.maxSavedProjects}</span>
                   </div>
                 </div>
 
@@ -327,16 +327,16 @@ export function BillingView({
                   <button
                     type="button"
                     disabled
-                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 py-2.5 text-xs font-medium text-emerald-800 dark:text-emerald-300 cursor-default"
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-center text-xs font-medium leading-snug text-emerald-800 dark:text-emerald-300 cursor-default"
                   >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                     <span>{t.billing.currentPlanBtn}</span>
                   </button>
                 ) : tier.id === 'free' ? (
                   <button
                     type="button"
                     disabled
-                    className="flex w-full items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] py-2.5 text-xs font-medium text-slate-500 cursor-default"
+                    className="flex w-full items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] px-3 py-2.5 text-center text-xs font-medium leading-snug text-slate-500 cursor-default"
                   >
                     {t.billing.basePlanBtn}
                   </button>
@@ -344,7 +344,7 @@ export function BillingView({
                   <button
                     type="button"
                     onClick={() => void onSignIn()}
-                    className="btn-vip-gold flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-semibold cursor-pointer"
+                    className="btn-vip-gold flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-center text-xs font-semibold leading-snug cursor-pointer"
                   >
                     <span>{t.billing.signInActivate}</span>
                   </button>
@@ -352,7 +352,7 @@ export function BillingView({
                   <button
                     type="button"
                     onClick={() => setSelectedRequestPlan(tier.id === 'agency' ? 'agency' : 'pro')}
-                    className={`flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-semibold transition-all cursor-pointer ${
+                    className={`flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-center text-xs font-semibold leading-snug transition-all cursor-pointer ${
                       tier.id === 'pro'
                         ? 'btn-vip-gold'
                         : 'border border-[#d4a853]/40 bg-[#d4a853]/12 text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20'

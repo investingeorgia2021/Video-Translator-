@@ -59,7 +59,7 @@ export function SessionRecoveryBanner({
           type="button"
           disabled={verifying}
           onClick={() => void onVerifyAndRetry()}
-          className="btn-vip-gold inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-55 cursor-pointer"
+          className="btn-vip-gold inline-flex min-h-[40px] w-full sm:w-auto max-w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-center text-xs font-semibold whitespace-normal sm:whitespace-nowrap disabled:opacity-55 cursor-pointer"
         >
           {verifying ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
@@ -79,7 +79,7 @@ export function SessionRecoveryBanner({
           href={fullTabHref}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-[#b0822a]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/10 px-4 py-2 text-xs font-semibold text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex min-h-[40px] w-full sm:w-auto max-w-full items-center justify-center gap-2 rounded-xl border border-[#b0822a]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/10 px-4 py-2 text-center text-xs font-semibold text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors whitespace-normal sm:whitespace-nowrap"
         >
           <ExternalLink className="h-3.5 w-3.5 shrink-0" />
           <span>{t.openFullTabBtn}</span>
@@ -88,7 +88,7 @@ export function SessionRecoveryBanner({
         <button
           type="button"
           onClick={() => window.location.reload()}
-          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/12 bg-slate-100/80 dark:bg-white/[0.04] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-white/[0.09] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex min-h-[40px] w-full sm:w-auto max-w-full items-center justify-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/12 bg-slate-100/80 dark:bg-white/[0.04] px-3.5 py-2 text-center text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-white/[0.09] transition-colors whitespace-normal sm:whitespace-nowrap cursor-pointer"
         >
           <RefreshCw className="h-3.5 w-3.5 shrink-0" />
           <span>{t.reloadBtn}</span>

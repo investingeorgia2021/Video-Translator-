@@ -336,7 +336,7 @@ export function Header({
             </button>
 
             {openMenu === 'lang' && (
-              <div className="absolute right-0 mt-2 w-72 max-w-[90vw] rounded-2xl border border-slate-900/12 dark:border-white/[0.1] bg-white/98 dark:bg-[#0c101a]/98 p-3 shadow-2xl backdrop-blur-2xl z-50 space-y-3">
+              <div className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-slate-900/12 dark:border-white/[0.1] bg-white/98 dark:bg-[#0c101a]/98 p-3 shadow-2xl backdrop-blur-2xl z-50 space-y-3">
                 {/* UI Language */}
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400 px-1">
@@ -451,7 +451,7 @@ export function Header({
             </button>
 
             {openMenu === 'account' && (
-              <div className="absolute right-0 mt-2 w-76 max-w-[92vw] max-h-[75dvh] overflow-y-auto rounded-2xl border border-slate-900/12 dark:border-white/[0.1] bg-white/98 dark:bg-[#0c101a]/98 p-3 shadow-2xl backdrop-blur-2xl z-50 space-y-3">
+              <div className="absolute right-0 mt-2 w-76 max-w-[calc(100vw-1.5rem)] max-h-[75dvh] overflow-y-auto rounded-2xl border border-slate-900/12 dark:border-white/[0.1] bg-white/98 dark:bg-[#0c101a]/98 p-3 shadow-2xl backdrop-blur-2xl z-50 space-y-3">
                 {/* Account Header */}
                 <div className="flex items-center gap-2.5 pb-2.5 border-b border-slate-900/8 dark:border-white/[0.07]">
                   {userProfile?.photoURL ? (

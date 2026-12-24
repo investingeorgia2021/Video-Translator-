@@ -108,7 +108,7 @@ export function MobileBottomNav({
               type="button"
               onClick={item.onClick}
               aria-current={item.active ? 'page' : undefined}
-              className={`relative flex min-h-[54px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium transition-colors cursor-pointer select-none active:scale-95 ${
+              className={`relative flex min-w-0 min-h-[54px] flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium transition-colors cursor-pointer select-none active:scale-95 ${
                 item.active
                   ? 'text-[#8b6216] dark:text-[#f4d794]'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -150,7 +150,7 @@ export function MobileBottomNav({
                 )}
               </span>
 
-              <span className="truncate leading-none tracking-tight">{item.label}</span>
+              <span className="max-w-full truncate leading-none tracking-tight">{item.label}</span>
             </button>
           );
         })}

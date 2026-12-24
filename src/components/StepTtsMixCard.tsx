@@ -543,7 +543,7 @@ export function StepTtsMixCard({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
                         <span
                           className="h-2.5 w-2.5 rounded-full shrink-0"
                           style={{ backgroundColor: ch.color }}
@@ -578,7 +578,7 @@ export function StepTtsMixCard({
                         handleSelectProfile(ch.id, e.target.value as VoiceProfileId)
                       }
                       aria-label={`${ch.name} პერსონაჟის ხმა`}
-                      className="mt-2 w-full rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2 py-1.5 text-[11px] text-slate-800 dark:text-slate-200 focus:border-[#d4a853]/60 focus:outline-none"
+                      className="mt-2 w-full min-w-0 max-w-full rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2 py-1.5 text-[11px] text-slate-800 dark:text-slate-200 focus:border-[#d4a853]/60 focus:outline-none"
                     >
                       {VOICE_PROFILES.map((prof) => (
                         <option key={prof.id} value={prof.id}>
@@ -823,7 +823,7 @@ export function StepTtsMixCard({
                       id="edge-voice-select"
                       value={selectedChannel?.voice || settings.voice}
                       onChange={(e) => handleManualChange({ voice: e.target.value })}
-                      className="studio-inset w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                      className="studio-inset w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
                     >
                       {edgeVoices.map((v) => (
                         <option key={v.id} value={v.id}>
@@ -893,7 +893,7 @@ export function StepTtsMixCard({
                     id="gemini-voice-select"
                     value={selectedChannel?.voice || settings.voice}
                     onChange={(e) => handleManualChange({ voice: e.target.value })}
-                    className="studio-inset w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                    className="studio-inset w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
                   >
                     {GEMINI_VOICES.map((v) => (
                       <option key={v.id} value={v.id}>
@@ -1124,9 +1124,9 @@ export function StepTtsMixCard({
                               </button>
                             </div>
 
-                            <div className="flex items-center gap-2 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#0a0f1a] px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400">
-                              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#9c6e18] dark:text-[#e8c474]" />
-                              <span>
+                            <div className="flex items-start gap-2 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#0a0f1a] px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400">
+                              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#9c6e18] dark:text-[#e8c474]" />
+                              <span className="min-w-0 break-words">
                                 {health?.replicateConfigured
                                   ? t.mixer.replicateActive
                                   : t.mixer.replicateInactive}
@@ -1164,7 +1164,7 @@ export function StepTtsMixCard({
 
           {/* Live Signal Chain Preview */}
           <div className="border-t border-slate-900/10 dark:border-white/[0.06] bg-slate-100/90 dark:bg-[#080b12]/90 px-4 py-3 sm:px-6">
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 font-mono text-[11px] text-slate-600 dark:text-slate-400">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 font-mono text-[11px] text-slate-600 dark:text-slate-400 break-words">
               <span className="text-[#9a6b15] dark:text-[#e8c474] font-medium">{t.mixer.signalChainLabel}</span>
               <span className="text-slate-800 dark:text-slate-200">{voiceShortName}</span>
               <ArrowRight className="h-3 w-3 text-slate-500 shrink-0" />
@@ -1276,7 +1276,7 @@ export function StepTtsMixCard({
                           })
                         }
                         aria-label="AI auto-fit measurement mode"
-                        className="studio-inset rounded-lg px-2 py-1 text-[11px] font-medium text-[#7c5310] dark:text-[#f4d794] focus:border-[#d4a853]/60 focus:outline-none cursor-pointer"
+                        className="studio-inset min-w-0 max-w-full rounded-lg px-2 py-1 text-[11px] font-medium text-[#7c5310] dark:text-[#f4d794] focus:border-[#d4a853]/60 focus:outline-none cursor-pointer"
                       >
                         <option value="edge_tts">
                           {uiLang === 'en' ? 'Edge TTS (Free)' : uiLang === 'ru' ? 'Edge TTS (0 ₾)' : 'Edge TTS (0 ₾)'}

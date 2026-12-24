@@ -153,7 +153,7 @@ export function ChannelImporterView({
         </form>
 
         {error && (
-          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-800 dark:text-rose-200">
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-800 dark:text-rose-200 break-words">
             {error}
           </div>
         )}
@@ -187,15 +187,15 @@ export function ChannelImporterView({
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-              <div className="relative flex-1 sm:flex-none">
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+              <div className="relative w-full sm:w-44">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
                 <input
                   type="text"
                   value={filterText}
                   onChange={(e) => setFilterText(e.target.value)}
                   placeholder={t.channels.filterPlaceholder}
-                  className="studio-inset w-full sm:w-44 rounded-lg py-1.5 pl-8 pr-2.5 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#d4a853]/60 focus:outline-none"
+                  className="studio-inset w-full rounded-lg py-1.5 pl-8 pr-2.5 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#d4a853]/60 focus:outline-none"
                 />
               </div>
 
@@ -204,9 +204,9 @@ export function ChannelImporterView({
                   type="button"
                   disabled={saving || isAlreadySaved}
                   onClick={() => void handleBookmarkCurrent()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#d4a853]/35 bg-[#d4a853]/12 px-3 py-1.5 text-xs font-medium text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                  className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-[#d4a853]/35 bg-[#d4a853]/12 px-3 py-1.5 text-xs font-medium text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
                 >
-                  <Bookmark className="h-3.5 w-3.5" />
+                  <Bookmark className="h-3.5 w-3.5 shrink-0" />
                   <span>{isAlreadySaved ? t.channels.savedBadge : t.channels.saveChannelBtn}</span>
                 </button>
               )}
@@ -261,7 +261,7 @@ export function ChannelImporterView({
                   <button
                     type="button"
                     onClick={() => onOpenVideoInStudio(video.url, video.title)}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#d4a853]/35 bg-[#d4a853]/10 px-3.5 py-2 text-xs font-semibold text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors cursor-pointer shrink-0"
+                    className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl border border-[#d4a853]/35 bg-[#d4a853]/10 px-3.5 py-2 text-xs font-semibold text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors cursor-pointer sm:shrink-0"
                   >
                     <span>{t.channels.openInStudio}</span>
                     <ArrowUpRight className="h-3.5 w-3.5" />
@@ -300,7 +300,7 @@ export function ChannelImporterView({
                 key={ch.id}
                 className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 sm:px-6 hover:bg-slate-900/[0.025] dark:hover:bg-white/[0.02]"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
                     {ch.title}
                   </div>
@@ -314,7 +314,7 @@ export function ChannelImporterView({
                     <span>{ch.storageOrigin === 'cloud' ? t.common.cloud : t.common.local}</span>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => void runInspect(ch.url)}

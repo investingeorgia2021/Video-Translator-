@@ -407,7 +407,7 @@ export function DurationFitPanel({
 
         {/* 3-Mode Measurement Selector */}
         <div
-          className="inline-flex flex-wrap rounded-lg border border-slate-900/12 dark:border-white/10 bg-slate-200/75 dark:bg-[#07090e] p-0.5"
+          className="inline-flex w-full sm:w-auto max-w-full flex-wrap rounded-lg border border-slate-900/12 dark:border-white/10 bg-slate-200/75 dark:bg-[#07090e] p-0.5"
           role="group"
           aria-label="Duration measurement mode"
         >
@@ -450,7 +450,7 @@ export function DurationFitPanel({
           disabled={fitting || copying || segments.length === 0 || !geminiConfigured}
           title={!geminiConfigured ? L.noGeminiTip : undefined}
           onClick={() => void handleFitAll()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[#b8862d]/50 bg-[#d4a853]/20 px-3 py-1.5 text-xs font-semibold text-[#7c5310] dark:text-[#f8dfa4] hover:bg-[#d4a853]/30 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-45"
+          className="inline-flex w-full sm:w-auto max-w-full items-center justify-center gap-1.5 rounded-lg border border-[#b8862d]/50 bg-[#d4a853]/20 px-3 py-1.5 text-center text-xs font-semibold text-[#7c5310] dark:text-[#f8dfa4] hover:bg-[#d4a853]/30 transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-45"
         >
           {fitting ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
@@ -465,12 +465,12 @@ export function DurationFitPanel({
         </button>
 
         {/* 2. Copy External AI Prompt + Scope Switch */}
-        <div className="inline-flex items-center rounded-lg border border-slate-900/12 dark:border-white/12 bg-white dark:bg-[#080b12] overflow-hidden">
+        <div className="flex w-full flex-col sm:inline-flex sm:w-auto sm:flex-row max-w-full sm:items-center rounded-lg border border-slate-900/12 dark:border-white/12 bg-white dark:bg-[#080b12] overflow-hidden">
           <button
             type="button"
             disabled={copying || fitting || segments.length === 0}
             onClick={() => void handleCopyExternalPrompt()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer disabled:opacity-45"
+            className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 px-3 py-1.5 text-center text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer disabled:opacity-45"
           >
             {copying ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-[#9a6b15] dark:text-[#e8c474]" />
@@ -487,7 +487,7 @@ export function DurationFitPanel({
             value={copyScope}
             onChange={(e) => setCopyScope(e.target.value as 'mismatched' | 'all')}
             aria-label="Prompt copy scope"
-            className="border-l border-slate-900/12 dark:border-white/10 bg-slate-50 dark:bg-[#0c111d] px-2 py-1.5 text-[11px] text-slate-700 dark:text-slate-300 focus:outline-none cursor-pointer"
+            className="w-full sm:w-auto min-w-0 max-w-full border-t sm:border-t-0 sm:border-l border-slate-900/12 dark:border-white/10 bg-slate-50 dark:bg-[#0c111d] px-2.5 py-1.5 text-[11px] text-slate-700 dark:text-slate-300 focus:outline-none cursor-pointer"
           >
             <option value="mismatched">{L.scopeMismatched}</option>
             <option value="all">{L.scopeAll}</option>
@@ -501,7 +501,7 @@ export function DurationFitPanel({
             setImportOpen((v) => !v);
             setErrorMsg(null);
           }}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+          className={`inline-flex w-full sm:w-auto max-w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-center text-xs font-medium transition-colors cursor-pointer ${
             importOpen
               ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
               : 'border-slate-900/12 dark:border-white/12 bg-white dark:bg-[#080b12] text-slate-800 dark:text-slate-200 hover:border-emerald-500/40'
@@ -519,7 +519,7 @@ export function DurationFitPanel({
               onUndoAll();
               setStatusMsg(null);
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-900/15 dark:border-white/15 bg-white dark:bg-[#0b101b] px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-amber-500/45 hover:text-amber-700 dark:hover:text-amber-300 transition-colors cursor-pointer"
+            className="inline-flex w-full sm:w-auto max-w-full items-center justify-center gap-1.5 rounded-lg border border-slate-900/15 dark:border-white/15 bg-white dark:bg-[#0b101b] px-2.5 py-1.5 text-center text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-amber-500/45 hover:text-amber-700 dark:hover:text-amber-300 transition-colors cursor-pointer"
           >
             <RotateCcw className="h-3.5 w-3.5 shrink-0" />
             <span>
@@ -552,8 +552,8 @@ export function DurationFitPanel({
       {/* External AI JSON Re-Import Drawer */}
       {importOpen && (
         <div className="rounded-xl border border-emerald-500/30 bg-white dark:bg-[#080c15] p-3.5 space-y-3">
-          <div className="flex items-start justify-between gap-2">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
               <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                 {L.importTitle}
               </div>
@@ -624,7 +624,7 @@ export function DurationFitPanel({
               <div className="max-h-44 overflow-y-auto rounded-lg border border-slate-900/10 dark:border-white/[0.08] divide-y divide-slate-900/10 dark:divide-white/[0.06] text-[11px]">
                 {parsedImport.diffs.map((d) => (
                   <div key={d.id} className="p-2 space-y-1 bg-slate-50/70 dark:bg-[#0b101b]/70">
-                    <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
                       <span className="font-semibold text-[#9a6b15] dark:text-[#e8c474]">
                         #{d.id}
                       </span>

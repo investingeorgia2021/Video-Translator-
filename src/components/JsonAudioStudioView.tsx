@@ -655,7 +655,7 @@ export function JsonAudioStudioView({
               {t.dubbing.targetLangHintAudio}
             </p>
           </div>
-          <div className="flex items-center gap-3 font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
             <span className="text-emerald-600 dark:text-emerald-400">0 ₾ {t.common.free} TTS</span>
             <span aria-hidden="true">·</span>
             <span>{segments.length} {t.common.segments}</span>
@@ -679,7 +679,7 @@ export function JsonAudioStudioView({
               value={targetLang}
               disabled={isBusy || translating}
               onChange={(e) => onChangeTargetLang(e.target.value as TargetLanguageCode)}
-              className="studio-inset rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-900 dark:text-[#f4d794] focus:border-[#d4a853]/60 focus:outline-none cursor-pointer"
+              className="studio-inset w-full sm:w-auto min-w-0 max-w-full rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-900 dark:text-[#f4d794] focus:border-[#d4a853]/60 focus:outline-none cursor-pointer"
             >
               {TARGET_LANGUAGES.map((lang) => (
                 <option key={lang.code} value={lang.code}>
@@ -694,7 +694,7 @@ export function JsonAudioStudioView({
               type="button"
               disabled={translating || isBusy}
               onClick={() => void handleTranslateSegments()}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#b8862d]/45 dark:border-[#d4a853]/40 bg-[#d4a853]/12 px-3.5 py-2 text-xs font-semibold text-[#855c12] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap"
+              className="inline-flex w-full sm:w-auto max-w-full items-center justify-center gap-1.5 rounded-xl border border-[#b8862d]/45 dark:border-[#d4a853]/40 bg-[#d4a853]/12 px-3.5 py-2 text-center text-xs font-semibold text-[#855c12] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors cursor-pointer disabled:opacity-45 whitespace-normal sm:whitespace-nowrap"
             >
               {translating ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
@@ -731,7 +731,7 @@ export function JsonAudioStudioView({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-slate-900/25 dark:hover:border-white/20 cursor-pointer whitespace-nowrap"
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-slate-900/25 dark:hover:border-white/20 cursor-pointer whitespace-normal sm:whitespace-nowrap"
                 >
                   <Upload className="h-3.5 w-3.5 shrink-0" />
                   <span>{t.audioStudio.uploadJson}</span>
@@ -748,7 +748,7 @@ export function JsonAudioStudioView({
                           : 'ჩაიტვირთა 5-პერსონაჟიანი ოჯახური დიალოგის ნიმუში.',
                     )
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#d4a853]/35 bg-[#d4a853]/10 px-2.5 py-1.5 text-xs font-medium text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20 cursor-pointer whitespace-nowrap"
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#d4a853]/35 bg-[#d4a853]/10 px-2.5 py-1.5 text-xs font-medium text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20 cursor-pointer whitespace-normal sm:whitespace-nowrap"
                 >
                   <Users className="h-3.5 w-3.5 shrink-0" />
                   <span>{t.audioStudio.sampleBtn}</span>
@@ -765,7 +765,7 @@ export function JsonAudioStudioView({
                           : 'ჩაიტვირთა ტაიმკოდებიანი ნიმუში.',
                     )
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2.5 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-300 hover:border-blue-500/40 cursor-pointer whitespace-nowrap"
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2.5 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-300 hover:border-blue-500/40 cursor-pointer whitespace-normal sm:whitespace-nowrap"
                 >
                   <Clock className="h-3.5 w-3.5 shrink-0" />
                   <span>{uiLang === 'en' ? 'Timecoded' : uiLang === 'ru' ? 'Таймкоды' : 'ტაიმკოდებით'}</span>
@@ -773,13 +773,13 @@ export function JsonAudioStudioView({
                 <button
                   type="button"
                   onClick={() => void handleCopyPrompt()}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap ${
+                  className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer whitespace-normal sm:whitespace-nowrap ${
                     promptCopied
                       ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
                       : 'border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
                   }`}
                 >
-                  {promptCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {promptCopied ? <Check className="h-3.5 w-3.5 shrink-0" /> : <Copy className="h-3.5 w-3.5 shrink-0" />}
                   <span>{promptCopied ? t.audioStudio.promptCopied : t.audioStudio.copyPrompt}</span>
                 </button>
               </div>
@@ -805,7 +805,7 @@ export function JsonAudioStudioView({
 
             {parsedResult && (
               <div
-                className={`rounded-xl border px-3.5 py-2 font-mono text-xs ${
+                className={`rounded-xl border px-3.5 py-2 font-mono text-xs break-words ${
                   parsedResult.ok
                     ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
                     : 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
@@ -905,7 +905,7 @@ export function JsonAudioStudioView({
                           )}
                         </div>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex min-w-0 max-w-full items-center gap-1.5">
                           <span
                             className="h-2.5 w-2.5 rounded-full shrink-0"
                             style={{ backgroundColor: assignedCh?.color || '#d4a853' }}
@@ -916,7 +916,7 @@ export function JsonAudioStudioView({
                               handleSegmentUpdate(seg.id, { channelId: e.target.value })
                             }
                             aria-label={`ფრაზა #${seg.id} პერსონაჟი`}
-                            className="rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#0d121d] px-2 py-1 text-[11px] text-slate-800 dark:text-slate-200 focus:border-[#d4a853]/60 focus:outline-none max-w-[175px]"
+                            className="min-w-0 max-w-full flex-1 sm:flex-none sm:max-w-[175px] rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#0d121d] px-2 py-1 text-[11px] text-slate-800 dark:text-slate-200 focus:border-[#d4a853]/60 focus:outline-none"
                           >
                             {speakerChannels.map((ch) => (
                               <option key={ch.id} value={ch.id}>
@@ -1114,7 +1114,7 @@ export function JsonAudioStudioView({
                         handleSelectProfile(ch.id, e.target.value as VoiceProfileId)
                       }
                       aria-label={`${ch.name} ხმის ტიპი`}
-                      className="mt-2 w-full rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2 py-1.5 text-[11px] text-slate-800 dark:text-slate-200 focus:border-[#d4a853]/60 focus:outline-none"
+                      className="mt-2 w-full min-w-0 max-w-full rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2 py-1.5 text-[11px] text-slate-800 dark:text-slate-200 focus:border-[#d4a853]/60 focus:outline-none"
                     >
                       {VOICE_PROFILES.map((prof) => (
                         <option key={prof.id} value={prof.id}>
@@ -1205,7 +1205,7 @@ export function JsonAudioStudioView({
                     <Volume2 className="h-3.5 w-3.5 text-[#9a6b15] dark:text-[#e8c474]" />
                     <span>დაზუსტება: {selectedChannel.name}</span>
                   </span>
-                  <div className="inline-flex flex-wrap rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-slate-200/75 dark:bg-[#07090e] p-0.5">
+                  <div className="inline-flex w-full sm:w-auto max-w-full flex-wrap rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-slate-200/75 dark:bg-[#07090e] p-0.5">
                     {(
                       [
                         { id: 'edge', label: 'Edge (0 ₾)', disabled: false },
@@ -1317,7 +1317,7 @@ export function JsonAudioStudioView({
           </div>
 
           {submitError && (
-            <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-800 dark:text-rose-200">
+            <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-800 dark:text-rose-200 break-words">
               {submitError}
             </div>
           )}
@@ -1375,12 +1375,12 @@ export function JsonAudioStudioView({
           </div>
 
           {job.error && (
-            <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-800 dark:text-rose-200">
+            <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-800 dark:text-rose-200 break-words">
               {job.error}
             </div>
           )}
 
-          <div className="max-h-32 overflow-y-auto rounded-xl border border-slate-900/12 dark:border-white/[0.06] bg-[#05070c] p-3 font-mono text-xs leading-relaxed text-slate-300">
+          <div className="max-h-32 overflow-y-auto overflow-x-auto rounded-xl border border-slate-900/12 dark:border-white/[0.06] bg-[#05070c] p-3 font-mono text-xs leading-relaxed text-slate-300 break-words">
             {job.logs.map((line, idx) => (
               <div
                 key={idx}
@@ -1480,38 +1480,63 @@ export function JsonAudioStudioView({
             )}
           </div>
 
-          {/* Clickable Segment Playback Table */}
+          {/* Clickable Segment Playback Table (Stacked Cards on Mobile, Table on Desktop) */}
           {job.placedSegments.length > 0 && (
-            <div className="studio-inset max-h-64 overflow-auto rounded-xl">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead className="sticky top-0 border-b border-slate-900/10 dark:border-white/[0.08] bg-slate-100/95 dark:bg-[#0e1320] text-slate-700 dark:text-slate-400">
-                  <tr>
-                    <th className="px-3 py-2 font-medium">#</th>
-                    <th className="px-3 py-2 font-medium whitespace-nowrap">{t.result.colActual}</th>
-                    <th className="px-3 py-2 font-medium whitespace-nowrap">{uiLang === 'en' ? 'Speaker' : uiLang === 'ru' ? 'Диктор' : 'პერსონაჟი'}</th>
-                    <th className="px-3 py-2 font-medium">{t.result.colText}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-900/10 dark:divide-white/[0.05]">
-                  {job.placedSegments.map((row) => (
-                    <tr
-                      key={row.id}
-                      onClick={() => handleSeekAudio(row.actual_start)}
-                      className="cursor-pointer hover:bg-[#d4a853]/[0.08] transition-colors"
-                    >
-                      <td className="px-3 py-2 font-mono text-slate-500 tabular-nums">#{row.id}</td>
-                      <td className="px-3 py-2 font-mono text-[#9a6b15] dark:text-[#e8c474] tabular-nums whitespace-nowrap">
+            <>
+              <div className="studio-inset md:hidden max-h-80 overflow-y-auto rounded-xl divide-y divide-slate-900/10 dark:divide-white/[0.05]">
+                {job.placedSegments.map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={() => handleSeekAudio(row.actual_start)}
+                    className="w-full p-3 text-left space-y-1 text-xs cursor-pointer hover:bg-[#d4a853]/[0.08] transition-colors"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+                      <span className="text-slate-500">
+                        #{row.id} · <span className="text-slate-700 dark:text-slate-300">{row.channelName || 'Speaker'}</span>
+                      </span>
+                      <span className="text-[#9a6b15] dark:text-[#e8c474]">
                         {formatTimecode(row.actual_start)}–{formatTimecode(row.actual_end)}
-                      </td>
-                      <td className="px-3 py-2 text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                        {row.channelName || 'Speaker'}
-                      </td>
-                      <td className="px-3 py-2 text-slate-800 dark:text-slate-200 max-w-md truncate">{row.text}</td>
+                      </span>
+                    </div>
+                    <p className="text-slate-800 dark:text-slate-200 leading-snug break-words">
+                      {row.text}
+                    </p>
+                  </button>
+                ))}
+              </div>
+
+              <div className="studio-inset hidden md:block max-h-64 overflow-auto rounded-xl">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="sticky top-0 border-b border-slate-900/10 dark:border-white/[0.08] bg-slate-100/95 dark:bg-[#0e1320] text-slate-700 dark:text-slate-400">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">#</th>
+                      <th className="px-3 py-2 font-medium whitespace-nowrap">{t.result.colActual}</th>
+                      <th className="px-3 py-2 font-medium whitespace-nowrap">{uiLang === 'en' ? 'Speaker' : uiLang === 'ru' ? 'Диктор' : 'პერსონაჟი'}</th>
+                      <th className="px-3 py-2 font-medium">{t.result.colText}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-900/10 dark:divide-white/[0.05]">
+                    {job.placedSegments.map((row) => (
+                      <tr
+                        key={row.id}
+                        onClick={() => handleSeekAudio(row.actual_start)}
+                        className="cursor-pointer hover:bg-[#d4a853]/[0.08] transition-colors"
+                      >
+                        <td className="px-3 py-2 font-mono text-slate-500 tabular-nums">#{row.id}</td>
+                        <td className="px-3 py-2 font-mono text-[#9a6b15] dark:text-[#e8c474] tabular-nums whitespace-nowrap">
+                          {formatTimecode(row.actual_start)}–{formatTimecode(row.actual_end)}
+                        </td>
+                        <td className="px-3 py-2 text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                          {row.channelName || 'Speaker'}
+                        </td>
+                        <td className="px-3 py-2 text-slate-800 dark:text-slate-200 max-w-md truncate">{row.text}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </section>
       )}

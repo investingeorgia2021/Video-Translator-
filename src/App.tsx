@@ -1333,9 +1333,9 @@ export default function App() {
             <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-2.5">
               <div className="flex items-start gap-2 min-w-0 flex-1">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                <span className="leading-relaxed">{authAlert.message}</span>
+                <span className="min-w-0 break-words leading-relaxed">{authAlert.message}</span>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 max-w-full">
                 <button
                   type="button"
                   disabled={Boolean(authBusy)}
@@ -1374,16 +1374,16 @@ export default function App() {
           <div className="border-b border-[#b0822a]/25 dark:border-[#d4a853]/25 bg-[#d4a853]/15 dark:bg-[#d4a853]/10 px-4 py-2 text-xs text-[#7c5310] dark:text-[#f4d794] sm:px-8">
             <div className="mx-auto flex max-w-[1380px] items-center gap-2">
               <Megaphone className="h-3.5 w-3.5 shrink-0" />
-              <span>{platformConfig.announcement}</span>
+              <span className="min-w-0 break-words">{platformConfig.announcement}</span>
             </div>
           </div>
         )}
 
         {/* Toast Notification */}
         {toast && (
-          <div className="fixed bottom-20 right-4 z-50 flex max-w-sm items-center gap-2.5 rounded-xl border border-[#b0822a]/40 dark:border-[#d4a853]/40 bg-white/95 dark:bg-[#0d121d]/95 px-4 py-3 text-xs text-slate-800 dark:text-slate-100 shadow-2xl backdrop-blur-md lg:bottom-4">
+          <div className="fixed bottom-20 right-4 z-50 flex max-w-[calc(100vw-2rem)] sm:max-w-sm items-center gap-2.5 rounded-xl border border-[#b0822a]/40 dark:border-[#d4a853]/40 bg-white/95 dark:bg-[#0d121d]/95 px-4 py-3 text-xs text-slate-800 dark:text-slate-100 shadow-2xl backdrop-blur-md lg:bottom-4">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-[#9c6e18] dark:text-[#e8c474]" />
-            <span className="flex-1">{toast}</span>
+            <span className="min-w-0 flex-1 break-words">{toast}</span>
             <button
               type="button"
               onClick={() => setToast(null)}
@@ -1421,7 +1421,7 @@ export default function App() {
                         type="button"
                         disabled={!tab.enabled}
                         onClick={() => toggleSection(tab.key)}
-                        className={`inline-flex items-center justify-between sm:justify-start gap-2 rounded-xl border px-3 py-2.5 text-xs font-medium transition-all ${
+                        className={`inline-flex min-w-0 max-w-full items-center justify-between sm:justify-start gap-2 rounded-xl border px-3 py-2.5 text-xs font-medium transition-all ${
                           !tab.enabled
                             ? 'cursor-not-allowed border-slate-900/12 dark:border-white/[0.12] bg-slate-100/90 dark:bg-[#111726]/90 text-slate-600 dark:text-slate-300'
                             : isOpen

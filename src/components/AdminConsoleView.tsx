@@ -196,7 +196,7 @@ export function AdminConsoleView({
       </section>
 
       {statusMessage && (
-        <div className="rounded-xl border border-[#d4a853]/35 bg-[#d4a853]/10 px-4 py-3 text-sm text-[#7c5310] dark:text-[#f4d794]">
+        <div className="rounded-xl border border-[#d4a853]/35 bg-[#d4a853]/10 px-4 py-3 text-sm text-[#7c5310] dark:text-[#f4d794] break-words">
           {statusMessage}
         </div>
       )}
@@ -235,7 +235,7 @@ export function AdminConsoleView({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 max-w-full sm:shrink-0">
                   {req.status === 'pending' ? (
                     <>
                       <button
@@ -283,15 +283,15 @@ export function AdminConsoleView({
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             {t.admin.usersTitle}
           </h3>
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-            <div className="relative flex-1 sm:flex-none">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+            <div className="relative w-full sm:w-48">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t.admin.searchPlaceholder}
-                className="studio-inset w-full sm:w-48 rounded-lg py-1.5 pl-8 pr-2.5 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#d4a853]/60 focus:outline-none"
+                className="studio-inset w-full rounded-lg py-1.5 pl-8 pr-2.5 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#d4a853]/60 focus:outline-none"
               />
             </div>
 
@@ -314,7 +314,81 @@ export function AdminConsoleView({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Stacked Cards View */}
+        <div className="md:hidden divide-y divide-slate-900/[0.07] dark:divide-white/[0.06]">
+          {filteredUsers.map((u) => (
+            <div key={u.uid} className="p-4 space-y-3">
+              <div className="min-w-0 space-y-0.5">
+                <div className="text-sm font-medium text-slate-900 dark:text-slate-100 break-words">
+                  {u.displayName}
+                </div>
+                <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400 break-all">
+                  {u.email}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5">
+                <div className="min-w-0 space-y-1">
+                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    {t.admin.colPlan}
+                  </div>
+                  <select
+                    value={u.plan}
+                    disabled={busyId === u.uid}
+                    onChange={(e) =>
+                      void handleUserPatch(u.uid, { plan: e.target.value as UserPlan })
+                    }
+                    className="studio-inset w-full min-w-0 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                  >
+                    <option value="free">{t.plans.free}</option>
+                    <option value="pro">{t.plans.pro}</option>
+                    <option value="agency">{t.plans.agency}</option>
+                  </select>
+                </div>
+
+                <div className="min-w-0 space-y-1">
+                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    {t.admin.colRole}
+                  </div>
+                  <select
+                    value={u.role}
+                    disabled={busyId === u.uid}
+                    onChange={(e) =>
+                      void handleUserPatch(u.uid, { role: e.target.value as UserRole })
+                    }
+                    className="studio-inset w-full min-w-0 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                  >
+                    <option value="user">{t.admin.roleUser}</option>
+                    <option value="admin">{t.admin.roleAdmin}</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-900/[0.06] dark:border-white/[0.05]">
+                <div className="text-xs font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                  {u.monthlyMinutesUsed.toFixed(1)} {t.common.minutes} · {u.monthlyRendersCount}
+                </div>
+                <button
+                  type="button"
+                  disabled={busyId === u.uid}
+                  onClick={() =>
+                    void handleUserPatch(u.uid, {
+                      monthlyMinutesUsed: 0,
+                      monthlyRendersCount: 0,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2.5 py-1.5 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#d4a853]/45 hover:text-[#7c5310] dark:hover:text-[#f4d794] cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3 shrink-0" />
+                  <span>{t.admin.resetQuotaBtn}</span>
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Desktop Table View */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full min-w-[640px] text-left text-xs">
             <thead>
               <tr className="border-b border-slate-900/10 dark:border-white/[0.06] bg-slate-100/80 dark:bg-[#090d16] text-slate-600 dark:text-slate-400">
@@ -332,7 +406,7 @@ export function AdminConsoleView({
                     <div className="font-medium text-slate-900 dark:text-slate-100">
                       {u.displayName}
                     </div>
-                    <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                    <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400 break-all">
                       {u.email}
                     </div>
                   </td>
@@ -343,7 +417,7 @@ export function AdminConsoleView({
                       onChange={(e) =>
                         void handleUserPatch(u.uid, { plan: e.target.value as UserPlan })
                       }
-                      className="studio-inset rounded-lg px-2.5 py-1 text-xs text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                      className="studio-inset max-w-full rounded-lg px-2.5 py-1 text-xs text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
                     >
                       <option value="free">{t.plans.free}</option>
                       <option value="pro">{t.plans.pro}</option>
@@ -357,7 +431,7 @@ export function AdminConsoleView({
                       onChange={(e) =>
                         void handleUserPatch(u.uid, { role: e.target.value as UserRole })
                       }
-                      className="studio-inset rounded-lg px-2.5 py-1 text-xs text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                      className="studio-inset max-w-full rounded-lg px-2.5 py-1 text-xs text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
                     >
                       <option value="user">{t.admin.roleUser}</option>
                       <option value="admin">{t.admin.roleAdmin}</option>
@@ -463,16 +537,16 @@ export function AdminConsoleView({
             placeholder={t.admin.announcementPlaceholder}
             className="studio-inset w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-600 focus:border-[#d4a853]/60 focus:outline-none"
           />
-          <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+          <label className="flex items-start gap-2 text-xs leading-snug text-slate-700 dark:text-slate-300 cursor-pointer">
             <input
               type="checkbox"
               checked={cfgDraft.announcementActive}
               onChange={(e) =>
                 setCfgDraft((p) => ({ ...p, announcementActive: e.target.checked }))
               }
-              className="h-4 w-4 rounded border-slate-400 dark:border-slate-600 bg-white dark:bg-[#080b12] text-[#d4a853]"
+              className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-400 dark:border-slate-600 bg-white dark:bg-[#080b12] text-[#d4a853]"
             />
-            <span>{t.admin.announcementToggle}</span>
+            <span className="min-w-0">{t.admin.announcementToggle}</span>
           </label>
         </div>
 
@@ -481,9 +555,9 @@ export function AdminConsoleView({
             type="button"
             disabled={cfgSaving}
             onClick={() => void handleSaveConfig()}
-            className="btn-vip-gold inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
+            className="btn-vip-gold inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
-            <Save className="h-3.5 w-3.5" />
+            <Save className="h-3.5 w-3.5 shrink-0" />
             <span>{cfgSaving ? t.common.saving : t.admin.saveConfigBtn}</span>
           </button>
         </div>

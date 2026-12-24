@@ -280,7 +280,7 @@ export function ElevenLabsChannelPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 min-w-[200px]">
+          <div className="relative w-full sm:flex-1 sm:min-w-[200px]">
             <input
               type={showKey ? 'text' : 'password'}
               value={draftKey}
@@ -407,7 +407,7 @@ export function ElevenLabsChannelPanel({
                 <Volume2 className="h-3.5 w-3.5 text-[#9a6b15] dark:text-[#e8c474]" />
                 <span>{txt.voiceCatalog}</span>
               </div>
-              <div className="flex items-center gap-1 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#05080f] p-0.5 text-[11px]">
+              <div className="flex w-full sm:w-auto max-w-full flex-wrap items-center gap-1 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#05080f] p-0.5 text-[11px]">
                 {(
                   [
                     { id: 'all', label: `${txt.filterAll} (${elevenLabs.voices.length})` },
@@ -577,7 +577,7 @@ export function ElevenLabsChannelPanel({
                   </span>
                 </div>
                 {activeModel.discreteStability ? (
-                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#05080f] p-1">
+                  <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-1 rounded-xl border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#05080f] p-1">
                     {(
                       [
                         { val: 0.0, label: txt.creative },
@@ -589,7 +589,7 @@ export function ElevenLabsChannelPanel({
                         key={opt.val}
                         type="button"
                         onClick={() => onChangeSettings({ ...settings, stability: opt.val })}
-                        className={`rounded-lg px-1.5 py-1.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                        className={`min-w-0 rounded-lg px-1.5 py-1.5 text-center text-[10px] font-semibold leading-tight transition-colors cursor-pointer ${
                           Math.abs(settings.stability - opt.val) < 0.1
                             ? 'bg-gradient-to-b from-[#e4be6a] to-[#c79739] text-[#0b0e15]'
                             : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -678,8 +678,8 @@ export function ElevenLabsChannelPanel({
                     />
                   </div>
 
-                  <label className="col-span-full flex items-center justify-between rounded-xl border border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#060911] px-3 py-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                    <span>{txt.speakerBoost}</span>
+                  <label className="col-span-full flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#060911] px-3 py-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <span className="min-w-0">{txt.speakerBoost}</span>
                     <input
                       type="checkbox"
                       checked={settings.useSpeakerBoost}

@@ -250,7 +250,7 @@ export function StepSourceCard({
                 role="tab"
                 aria-selected={mode === 'json_direct'}
                 onClick={() => setMode('json_direct')}
-                className={`flex w-full sm:w-auto items-center justify-center sm:justify-start gap-2 rounded-lg px-3.5 py-2 text-xs font-medium leading-snug text-center sm:text-left transition-all cursor-pointer ${
+                className={`flex min-w-0 w-full sm:w-auto items-center justify-center sm:justify-start gap-2 rounded-lg px-3.5 py-2 text-xs font-medium leading-snug text-center sm:text-left transition-all cursor-pointer ${
                   mode === 'json_direct'
                     ? 'bg-gradient-to-b from-[#d4a853]/25 to-[#d4a853]/12 text-[#7c5310] dark:text-[#f4d794] border border-[#b0822a]/40 dark:border-[#d4a853]/35 shadow-sm'
                     : 'border border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -264,7 +264,7 @@ export function StepSourceCard({
                 role="tab"
                 aria-selected={mode === 'ai_auto'}
                 onClick={() => setMode('ai_auto')}
-                className={`flex w-full sm:w-auto items-center justify-center sm:justify-start gap-2 rounded-lg px-3.5 py-2 text-xs font-medium leading-snug text-center sm:text-left transition-all cursor-pointer ${
+                className={`flex min-w-0 w-full sm:w-auto items-center justify-center sm:justify-start gap-2 rounded-lg px-3.5 py-2 text-xs font-medium leading-snug text-center sm:text-left transition-all cursor-pointer ${
                   mode === 'ai_auto'
                     ? 'bg-gradient-to-b from-blue-500/20 to-blue-500/10 text-blue-800 dark:text-blue-200 border border-blue-500/35 shadow-sm'
                     : 'border border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -277,7 +277,7 @@ export function StepSourceCard({
                 <button
                   type="button"
                   onClick={() => onOpenAudioStudio(segmentsJson)}
-                  className="flex w-full sm:w-auto items-center justify-center sm:justify-start gap-2 rounded-lg border border-emerald-600/30 dark:border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium leading-snug text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/20 transition-all cursor-pointer"
+                  className="flex min-w-0 w-full sm:w-auto items-center justify-center sm:justify-start gap-2 rounded-lg border border-emerald-600/30 dark:border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium leading-snug text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/20 transition-all cursor-pointer"
                 >
                   <Headphones className="h-3.5 w-3.5 shrink-0" />
                   <span>{t.source.tabAudioOnly}</span>
@@ -299,7 +299,7 @@ export function StepSourceCard({
                 value={targetLang}
                 onChange={(e) => onChangeTargetLang(e.target.value as TargetLanguageCode)}
                 disabled={isBusy}
-                className="studio-inset w-full sm:w-auto max-w-full rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none cursor-pointer"
+                className="studio-inset min-w-0 w-full sm:w-auto max-w-full rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none cursor-pointer"
               >
                 {TARGET_LANGUAGES.map((lang) => (
                   <option key={lang.code} value={lang.code}>
@@ -443,7 +443,7 @@ export function StepSourceCard({
                       className="hidden"
                       onChange={(e) => setCookiesFile(e.target.files?.[0] || null)}
                     />
-                    <span className="truncate font-mono text-xs text-slate-600 dark:text-slate-400">
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs text-slate-600 dark:text-slate-400">
                       {cookiesFile ? cookiesFile.name : t.source.cookiesEmpty}
                     </span>
                     <div className="flex items-center gap-2">
@@ -549,7 +549,7 @@ export function StepSourceCard({
 
                     {parsedPreview && (
                       <div
-                        className={`rounded-xl border px-3.5 py-2.5 font-mono text-xs ${
+                        className={`rounded-xl border px-3.5 py-2.5 font-mono text-xs break-words ${
                           parsedPreview.ok
                             ? 'border-emerald-600/30 dark:border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
                             : 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
@@ -596,7 +596,7 @@ export function StepSourceCard({
                     )}
 
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div>
+                      <div className="min-w-0">
                         <label
                           htmlFor="source-lang-select"
                           className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
@@ -608,7 +608,7 @@ export function StepSourceCard({
                           value={sourceLang}
                           onChange={(e) => setSourceLang(e.target.value)}
                           disabled={isBusy}
-                          className="studio-inset w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                          className="studio-inset w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
                         >
                           {SOURCE_LANGUAGES.map((l) => (
                             <option key={l.value} value={l.value}>
@@ -618,7 +618,7 @@ export function StepSourceCard({
                         </select>
                       </div>
 
-                      <div>
+                      <div className="min-w-0">
                         <label
                           htmlFor="gemini-model-select"
                           className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
@@ -630,7 +630,7 @@ export function StepSourceCard({
                           value={model}
                           onChange={(e) => setModel(e.target.value)}
                           disabled={isBusy}
-                          className="studio-inset w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                          className="studio-inset w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
                         >
                           {GEMINI_MODELS.map((m) => (
                             <option key={m.value} value={m.value}>
@@ -708,7 +708,7 @@ export function StepSourceCard({
             />
           </div>
 
-          <div className="mt-3 max-h-36 overflow-y-auto rounded-xl border border-white/[0.06] bg-[#05070c] p-3 font-mono text-xs leading-relaxed text-slate-300">
+          <div className="mt-3 max-h-36 overflow-y-auto overflow-x-auto rounded-xl border border-white/[0.06] bg-[#05070c] p-3 font-mono text-xs leading-relaxed text-slate-300 break-words">
             {job.logs.length === 0 ? (
               <span className="text-slate-500">იწყება ოპერაცია...</span>
             ) : (

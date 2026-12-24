@@ -120,7 +120,7 @@ export function ProjectsArchiveView({
 
         {/* Search & Filter Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-900/10 dark:border-white/[0.06] bg-slate-100/80 dark:bg-[#090d16] px-5 py-3 sm:px-6">
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
             <div className="relative w-full sm:w-64">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
               <input
@@ -207,7 +207,7 @@ export function ProjectsArchiveView({
                   key={proj.id}
                   className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 hover:bg-slate-900/[0.025] dark:hover:bg-white/[0.02] transition-colors"
                 >
-                  <div className="min-w-0 space-y-1">
+                  <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
                         {proj.title}
@@ -254,7 +254,7 @@ export function ProjectsArchiveView({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 max-w-full sm:shrink-0">
                     <button
                       type="button"
                       onClick={() => onOpenProject(proj)}

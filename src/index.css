@@ -56,10 +56,12 @@
     background-color: var(--ds-canvas);
     color: var(--ds-text);
     scroll-behavior: smooth;
+    overflow-x: clip;
   }
 
   body {
     margin: 0;
+    overflow-x: clip;
     background-color: var(--ds-canvas);
     background-image:
       radial-gradient(ellipse 80% 45% at 50% -12%, rgba(186, 138, 45, 0.08), transparent 65%),
@@ -67,6 +69,12 @@
     background-attachment: fixed;
     letter-spacing: 0.01em;
     transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  input,
+  select,
+  textarea {
+    max-width: 100%;
   }
 
   .dark body {

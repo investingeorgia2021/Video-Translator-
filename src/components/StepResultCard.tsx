@@ -340,28 +340,28 @@ export function StepResultCard({
         <>
           {/* Real Mastering Summary Strip */}
           <div className="grid grid-cols-2 gap-4 border-b border-slate-900/10 dark:border-white/[0.06] bg-slate-100/80 dark:bg-[#080b12]/80 px-4 py-3.5 sm:grid-cols-4 sm:px-6 font-mono tabular-nums">
-            <div>
+            <div className="min-w-0">
               <div className="text-[11px] text-slate-500">{t.result.placedLabel}</div>
-              <div className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <div className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-slate-100 break-words">
                 {job.placedSegments.length} {t.common.segments}
               </div>
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="text-[11px] text-slate-500">{t.result.avgShiftLabel}</div>
               <div className="mt-0.5 text-sm font-semibold text-emerald-700 dark:text-emerald-400">
                 ±{syncMetrics.avgShiftMs} {msUnit}
               </div>
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="text-[11px] text-slate-500">{t.result.maxSpeedLabel}</div>
               <div className="mt-0.5 text-sm font-semibold text-[#9a6b15] dark:text-[#e8c474]">
                 {syncMetrics.maxSpeed.toFixed(2)}×
               </div>
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="text-[11px] text-slate-500">{t.result.qualityLabel}</div>
               <div
-                className="mt-0.5 text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug"
+                className="mt-0.5 text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug break-words"
                 title={
                   job.sourceVideoCodec
                     ? `${job.sourceVideoCodec}${job.sourcePixFmt ? ` / ${job.sourcePixFmt}` : ''}`
@@ -384,7 +384,7 @@ export function StepResultCard({
                     <span>{t.result.abCompareLabel}</span>
                   </span>
 
-                  <div className="inline-flex rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#080b12] p-0.5">
+                  <div className="inline-flex max-w-full flex-wrap rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#080b12] p-0.5">
                     <button
                       type="button"
                       onClick={() => handleSwitchAb('dubbed')}
@@ -482,7 +482,7 @@ export function StepResultCard({
               </h3>
 
               {downloadError && (
-                <div className="rounded-xl border border-rose-500/35 bg-rose-50 dark:bg-rose-950/35 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
+                <div className="rounded-xl border border-rose-500/35 bg-rose-50 dark:bg-rose-950/35 px-3 py-2 text-xs text-rose-800 dark:text-rose-200 break-words">
                   {downloadError}
                 </div>
               )}
@@ -650,7 +650,61 @@ export function StepResultCard({
               </span>
             </div>
 
-            <div className="studio-inset max-h-80 overflow-auto rounded-xl">
+            {/* Mobile Stacked Cards View */}
+            <div className="studio-inset md:hidden max-h-96 overflow-y-auto rounded-xl divide-y divide-slate-900/[0.07] dark:divide-white/[0.06]">
+              {job.placedSegments.map((row) => {
+                const shift = row.actual_start - row.orig_start;
+                const shiftColor =
+                  Math.abs(shift) <= 0.15
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : Math.abs(shift) <= 0.5
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-rose-600 dark:text-rose-400';
+
+                const nativePct = Math.round(row.native_rate ?? 0);
+                const nativeLabel =
+                  nativePct > 0 ? `+${nativePct}%` : nativePct < 0 ? `${nativePct}%` : '';
+
+                const speedColor =
+                  row.speed <= 1.08 && nativePct <= 10
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : row.speed <= 1.4
+                      ? 'text-[#9a6b15] dark:text-[#e8c474]'
+                      : 'text-rose-600 dark:text-rose-400';
+
+                return (
+                  <div key={row.id} className="p-3 space-y-1.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+                      <span className="font-semibold text-slate-600 dark:text-slate-300">
+                        #{row.id} · {row.engine_used}
+                      </span>
+                      <span className="flex flex-wrap items-center gap-2">
+                        <span className={shiftColor}>
+                          {shift >= 0 ? `+${shift.toFixed(2)}${secUnit}` : `${shift.toFixed(2)}${secUnit}`}
+                        </span>
+                        <span className={speedColor}>
+                          {nativeLabel ? `TTS ${nativeLabel} · ${row.speed.toFixed(2)}×` : `${row.speed.toFixed(2)}×`}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
+                      <span>
+                        {t.result.colOrig}: {formatTimecode(row.orig_start)}–{formatTimecode(row.orig_end)}
+                      </span>
+                      <span className="text-slate-900 dark:text-slate-100">
+                        {t.result.colActual}: {formatTimecode(row.actual_start)}–{formatTimecode(row.actual_end)}
+                      </span>
+                    </div>
+                    <p className="text-slate-800 dark:text-slate-200 leading-snug break-words">
+                      {row.text}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table View */}
+            <div className="studio-inset hidden md:block max-h-80 overflow-auto rounded-xl">
               <table className="w-full border-collapse text-left text-xs">
                 <thead className="sticky top-0 border-b border-slate-900/10 dark:border-white/[0.08] bg-slate-100 dark:bg-[#0e1320] text-slate-600 dark:text-slate-400">
                   <tr>
