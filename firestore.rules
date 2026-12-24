@@ -1,0 +1,456 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened global primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'investingeorgia2021@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function userParentExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // 3. Entity Validation Blueprints (verbatim bounds from firebase-blueprint.json)
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'role',
+          'plan',
+          'storagePreference',
+          'monthlyRendersCount',
+          'monthlyMinutesUsed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'role',
+          'plan',
+          'storagePreference',
+          'monthlyRendersCount',
+          'monthlyMinutesUsed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() <= 100
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.role is string && data.role in ['user', 'admin']
+        && data.plan is string && data.plan in ['free', 'pro', 'agency']
+        && data.storagePreference is string && data.storagePreference in ['cloud', 'local', 'session']
+        && data.monthlyRendersCount is number && data.monthlyRendersCount >= 0 && data.monthlyRendersCount <= 100000
+        && data.monthlyMinutesUsed is number && data.monthlyMinutesUsed >= 0 && data.monthlyMinutesUsed <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDubProject(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'sourceUrl',
+          'sourceName',
+          'duration',
+          'status',
+          'segments',
+          'speakerChannels',
+          'mixMode',
+          'musicVolume',
+          'vocalSuppression',
+          'maxAtempo',
+          'embedSubtitles',
+          'segmentCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'sourceUrl',
+          'sourceName',
+          'duration',
+          'status',
+          'segments',
+          'speakerChannels',
+          'mixMode',
+          'musicVolume',
+          'vocalSuppression',
+          'maxAtempo',
+          'embedSubtitles',
+          'segmentCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.sourceUrl is string && data.sourceUrl.size() <= 1000
+        && data.sourceName is string && data.sourceName.size() <= 200
+        && data.duration is number && data.duration >= 0 && data.duration <= 86400
+        && data.status is string && data.status in ['draft', 'ready', 'completed']
+        && data.segments is list && data.segments.size() <= 400
+        && (data.segments.size() == 0 || data.segments[0] is map)
+        && data.speakerChannels is list && data.speakerChannels.size() >= 1 && data.speakerChannels.size() <= 6
+        && data.speakerChannels[0] is map
+        && data.mixMode is string && data.mixMode in ['keep_music_free', 'pure_georgian', 'custom_bg_or_ai']
+        && data.musicVolume is number && data.musicVolume >= 0.05 && data.musicVolume <= 1.0
+        && data.vocalSuppression is number && data.vocalSuppression >= 0.01 && data.vocalSuppression <= 0.25
+        && data.maxAtempo is number && data.maxAtempo >= 1.0 && data.maxAtempo <= 1.6
+        && data.embedSubtitles is bool
+        && data.segmentCount is number && data.segmentCount >= 0 && data.segmentCount <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedChannel(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'url',
+          'platform',
+          'videoCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'url',
+          'platform',
+          'videoCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.url is string && data.url.size() >= 8 && data.url.size() <= 1000
+        && data.platform is string && data.platform in ['youtube', 'tiktok', 'instagram', 'other']
+        && data.videoCount is number && data.videoCount >= 0 && data.videoCount <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlanRequest(data) {
+      return data.keys().hasAll([
+          'userId',
+          'userEmail',
+          'userName',
+          'currentPlan',
+          'requestedPlan',
+          'note',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'userEmail',
+          'userName',
+          'currentPlan',
+          'requestedPlan',
+          'note',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId is string && isValidId(data.userId)
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200
+        && data.userName is string && data.userName.size() <= 100
+        && data.currentPlan is string && data.currentPlan in ['free', 'pro', 'agency']
+        && data.requestedPlan is string && data.requestedPlan in ['pro', 'agency']
+        && data.note is string && data.note.size() <= 400
+        && data.status is string && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlatformConfig(data) {
+      return data.keys().hasAll([
+          'announcement',
+          'announcementActive',
+          'freeMonthlyMinutes',
+          'proMonthlyMinutes',
+          'agencyMonthlyMinutes',
+          'maintenanceNotice',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'announcement',
+          'announcementActive',
+          'freeMonthlyMinutes',
+          'proMonthlyMinutes',
+          'agencyMonthlyMinutes',
+          'maintenanceNotice',
+          'updatedAt'
+        ])
+        && data.announcement is string && data.announcement.size() <= 280
+        && data.announcementActive is bool
+        && data.freeMonthlyMinutes is number && data.freeMonthlyMinutes >= 1 && data.freeMonthlyMinutes <= 10000
+        && data.proMonthlyMinutes is number && data.proMonthlyMinutes >= 1 && data.proMonthlyMinutes <= 100000
+        && data.agencyMonthlyMinutes is number && data.agencyMonthlyMinutes >= 1 && data.agencyMonthlyMinutes <= 1000000
+        && data.maintenanceNotice is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMarker(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedAt'])
+        && data.uid is string && data.uid == adminUid && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.grantedAt is timestamp;
+    }
+
+    // 4. Users Collection (PII isolated: owner or admin only)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isOwner(userId)
+        && incoming().email == request.auth.token.email
+        && incoming().monthlyRendersCount == 0
+        && incoming().monthlyMinutesUsed == 0
+        && (
+          (incoming().role == 'user' && incoming().plan == 'free')
+          || isBootstrappedAdmin()
+        );
+
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Owner updates profile preferences or increments own usage metrics
+          (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().plan == existing().plan
+            && incoming().email == existing().email
+            && incoming().monthlyRendersCount >= existing().monthlyRendersCount
+            && incoming().monthlyMinutesUsed >= existing().monthlyMinutesUsed
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'photoURL',
+              'storagePreference',
+              'monthlyRendersCount',
+              'monthlyMinutesUsed',
+              'updatedAt'
+            ])
+          )
+          // Action 2: Admin manages user plan, role, or usage reset
+          || (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'role',
+              'plan',
+              'monthlyRendersCount',
+              'monthlyMinutesUsed',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // 4a. User Projects Subcollection (Master Gate checks parent /users/{userId})
+      match /projects/{projectId} {
+        allow get: if isValidId(userId) && isValidId(projectId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isAdmin() || (isOwner(userId) && resource.data.ownerId == userId));
+
+        allow create: if isValidId(userId) && isValidId(projectId)
+          && isValidDubProject(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && userParentExists(userId);
+
+        allow update: if isValidId(userId) && isValidId(projectId)
+          && isValidDubProject(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && userParentExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'sourceUrl',
+            'sourceName',
+            'duration',
+            'status',
+            'segments',
+            'speakerChannels',
+            'mixMode',
+            'musicVolume',
+            'vocalSuppression',
+            'maxAtempo',
+            'embedSubtitles',
+            'segmentCount',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(projectId) && (isOwner(userId) || isAdmin());
+      }
+
+      // 4b. Saved Channels Subcollection (Master Gate checks parent /users/{userId})
+      match /channels/{channelId} {
+        allow get: if isValidId(userId) && isValidId(channelId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isAdmin() || (isOwner(userId) && resource.data.ownerId == userId));
+
+        allow create: if isValidId(userId) && isValidId(channelId)
+          && isValidSavedChannel(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && userParentExists(userId);
+
+        allow update: if isValidId(userId) && isValidId(channelId)
+          && isValidSavedChannel(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && userParentExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'url',
+            'platform',
+            'videoCount',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(channelId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // 5. SaaS Plan Upgrade Requests
+    match /planRequests/{requestId} {
+      allow get: if isValidId(requestId) && isVerifiedUser()
+        && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isVerifiedUser()
+        && (isAdmin() || resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(requestId)
+        && isValidPlanRequest(incoming())
+        && isVerifiedUser()
+        && incoming().userId == request.auth.uid
+        && incoming().userEmail == request.auth.token.email
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && userParentExists(request.auth.uid);
+
+      allow update: if isValidId(requestId)
+        && isValidPlanRequest(incoming())
+        && incoming().userId == existing().userId
+        && incoming().userEmail == existing().userEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Admin approves or rejects request (with admin override on terminal states)
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          // Action 2: Owner edits note only while request is still pending (terminal state locked)
+          || (
+            isOwner(existing().userId)
+            && existing().status == 'pending'
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['note', 'requestedPlan', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(requestId) && (
+        isAdmin()
+        || (isOwner(existing().userId) && existing().status == 'pending')
+      );
+    }
+
+    // 6. Platform Configuration (Public read for signed-in users, admin write only)
+    match /platformConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'public' && isSignedIn();
+      allow list: if false;
+
+      allow create: if isValidId(configId) && configId == 'public'
+        && isValidPlatformConfig(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isValidId(configId) && configId == 'public'
+        && isValidPlatformConfig(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'announcement',
+          'announcementActive',
+          'freeMonthlyMinutes',
+          'proMonthlyMinutes',
+          'agencyMonthlyMinutes',
+          'maintenanceNotice',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // 7. Trusted Admin Registry
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(adminUid)
+        && isValidAdminMarker(incoming(), adminUid)
+        && incoming().grantedAt == request.time
+        && isAdmin();
+
+      allow update: if false;
+      allow delete: if isValidId(adminUid) && isAdmin();
+    }
+  }
+}

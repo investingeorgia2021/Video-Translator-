@@ -1,0 +1,6 @@
+{
+  "name": "DubSync KA — ქართული ვიდეო-დუბლირების სტუდია",
+  "description": "სრული ციკლის ქართული ვიდეო-დუბლირების სტუდია: ზუსტი სინქრონიზაცია, უფასო ნეირალური ქართული გახმოვანება, ფონური მუსიკის შენარჩუნება ვოკალის ჩახშობით და უდანაკარგო MP4 აწყობა.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

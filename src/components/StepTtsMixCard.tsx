@@ -1,0 +1,1317 @@
+import {
+  ArrowRight,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Loader2,
+  Mic2,
+  Music,
+  Play,
+  Plus,
+  ShieldCheck,
+  Sliders,
+  Sparkles,
+  Trash2,
+  Upload,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ElevenLabsState } from '../hooks/useElevenLabs';
+import { getTargetLangDisplayName, getUiText } from '../i18n/translations';
+import {
+  DEFAULT_SPEAKER_CHANNELS,
+  MAX_SPEAKER_CHANNELS,
+  VOICE_PROFILES,
+  createDefaultElevenLabsSettings,
+  getTargetLanguageSpec,
+  getVoiceForProfileAndLanguage,
+  getVoiceProfileSpec,
+  type DurationFitMeasureMode,
+  type HealthResponse,
+  type JobStatusResponse,
+  type MixMode,
+  type Segment,
+  type SpeakerChannel,
+  type TargetLanguageCode,
+  type TtsEngine,
+  type UiLanguageCode,
+  type VoiceProfileId,
+} from '../shared/dubsync';
+import { safeFetchAudioBlob } from '../utils/safeFetch';
+import { ElevenLabsChannelPanel } from './ElevenLabsChannelPanel';
+
+export interface TtsMixSettings {
+  ttsEngine: TtsEngine;
+  voice: string;
+  rate: number;
+  pitch: number;
+  mixMode: MixMode;
+  musicVolume: number;
+  vocalSuppression: number;
+  maxAtempo: number;
+  minGap: number;
+  aiFitDuration: boolean;
+  aiFitMeasureMode: DurationFitMeasureMode;
+  strictSync: boolean;
+  embedSubtitles: boolean;
+}
+
+interface StepTtsMixCardProps {
+  health: HealthResponse | null;
+  job: JobStatusResponse;
+  segments: Segment[];
+  settings: TtsMixSettings;
+  speakerChannels: SpeakerChannel[];
+  elevenLabs: ElevenLabsState;
+  isOpen: boolean;
+  onToggleOpen: () => void;
+  onChangeSettings: (patch: Partial<TtsMixSettings>) => void;
+  onChangeSpeakerChannels: (next: SpeakerChannel[]) => void;
+  onUploadBgAudio: (file: File) => Promise<void>;
+  onStartRender: () => Promise<void>;
+  isRendering: boolean;
+  targetLang: TargetLanguageCode;
+  uiLang: UiLanguageCode;
+}
+
+const GEMINI_VOICES = [
+  { id: 'Charon', label: 'Charon — მამაკაცი (ღრმა)' },
+  { id: 'Orus', label: 'Orus — მამაკაცი (თავდაჯერებული)' },
+  { id: 'Kore', label: 'Kore — ქალი (თბილი)' },
+  { id: 'Aoede', label: 'Aoede — ქალი (ნათელი)' },
+];
+
+interface MasteringPreset {
+  id: string;
+  label: string;
+  desc: string;
+  patch: Partial<TtsMixSettings>;
+}
+
+const MASTERING_PRESETS: MasteringPreset[] = [
+  {
+    id: 'youtube_doc',
+    label: 'დოკუმენტური / YouTube',
+    desc: 'გიორგი · ბალანსირებული მუსიკა',
+    patch: {
+      ttsEngine: 'edge',
+      voice: 'ka-GE-GiorgiNeural',
+      rate: 0,
+      pitch: 0,
+      mixMode: 'keep_music_free',
+      musicVolume: 0.5,
+      vocalSuppression: 0.03,
+      maxAtempo: 1.45,
+      strictSync: true,
+    },
+  },
+  {
+    id: 'reels_dynamic',
+    label: 'Reels / TikTok დინამიური',
+    desc: 'სწრაფი რიტმი +6% · მკაფიო ფონი',
+    patch: {
+      ttsEngine: 'edge',
+      voice: 'ka-GE-GiorgiNeural',
+      rate: 6,
+      pitch: 0,
+      mixMode: 'keep_music_free',
+      musicVolume: 0.65,
+      vocalSuppression: 0.04,
+      maxAtempo: 1.55,
+      strictSync: true,
+    },
+  },
+  {
+    id: 'warm_story',
+    label: 'თბილი თხრობა / პოდკასტი',
+    desc: 'ეკა · რბილი მუსიკალური ფონი',
+    patch: {
+      ttsEngine: 'edge',
+      voice: 'ka-GE-EkaNeural',
+      rate: -2,
+      pitch: 0,
+      mixMode: 'keep_music_free',
+      musicVolume: 0.35,
+      vocalSuppression: 0.03,
+      maxAtempo: 1.35,
+      strictSync: true,
+    },
+  },
+  {
+    id: 'pure_voice',
+    label: 'სუფთა დიქტორი (100% ხმა)',
+    desc: 'ორიგინალი აუდიოს სრული მოხსნა',
+    patch: {
+      ttsEngine: 'edge',
+      voice: 'ka-GE-GiorgiNeural',
+      rate: 0,
+      pitch: 0,
+      mixMode: 'pure_georgian',
+      maxAtempo: 1.45,
+      strictSync: true,
+    },
+  },
+];
+
+export function StepTtsMixCard({
+  health,
+  job,
+  segments,
+  settings,
+  speakerChannels,
+  elevenLabs,
+  isOpen,
+  onToggleOpen,
+  onChangeSettings,
+  onChangeSpeakerChannels,
+  onUploadBgAudio,
+  onStartRender,
+  isRendering,
+  targetLang,
+  uiLang,
+}: StepTtsMixCardProps) {
+  const t = getUiText(uiLang);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewChannelId, setPreviewChannelId] = useState<string | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [bgUploading, setBgUploading] = useState(false);
+  const [activePreset, setActivePreset] = useState<string | null>('youtube_doc');
+  const [selectedChannelId, setSelectedChannelId] = useState<string>(
+    speakerChannels[0]?.id || 'ch1',
+  );
+  const bgInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  const targetLangSpec = getTargetLanguageSpec(targetLang);
+  const edgeVoices = [
+    { id: targetLangSpec.maleEdgeVoice, label: `${targetLangSpec.maleVoiceLabel} (${t.common.free})` },
+    { id: targetLangSpec.femaleEdgeVoice, label: `${targetLangSpec.femaleVoiceLabel} (${t.common.free})` },
+  ];
+
+  const selectedChannel =
+    speakerChannels.find((c) => c.id === selectedChannelId) || speakerChannels[0];
+
+  const estimatedElevenLabsChars = useMemo(() => {
+    const chMap = new Map(speakerChannels.map((c) => [c.id, c]));
+    const fallbackCh = speakerChannels[0];
+    let total = 0;
+    for (const seg of segments) {
+      const ch = (seg.channelId ? chMap.get(seg.channelId) : undefined) || fallbackCh;
+      if (ch?.ttsEngine === 'elevenlabs' && !ch.muted) {
+        total += (seg.tts_text || seg.text || '').trim().length;
+      }
+    }
+    return total;
+  }, [segments, speakerChannels]);
+
+  const updateChannel = (channelId: string, patch: Partial<SpeakerChannel>) => {
+    const next = speakerChannels.map((c) => (c.id === channelId ? { ...c, ...patch } : c));
+    onChangeSpeakerChannels(next);
+    if (channelId === speakerChannels[0]?.id) {
+      const ch1 = next[0];
+      if (ch1) {
+        onChangeSettings({
+          ttsEngine: ch1.ttsEngine,
+          voice: ch1.voice,
+          rate: ch1.rate,
+          pitch: ch1.pitch,
+        });
+      }
+    }
+  };
+
+  // Auto-select the first available ElevenLabs voice once connected if active channel has none yet
+  useEffect(() => {
+    if (
+      selectedChannel &&
+      selectedChannel.ttsEngine === 'elevenlabs' &&
+      elevenLabs.voices.length > 0 &&
+      !elevenLabs.voices.some((v) => v.voiceId === selectedChannel.voice)
+    ) {
+      const first = elevenLabs.voices[0];
+      updateChannel(selectedChannel.id, {
+        voice: first.voiceId,
+        elevenLabs: {
+          ...(selectedChannel.elevenLabs || createDefaultElevenLabsSettings(targetLang)),
+          voiceName: first.name,
+        },
+      });
+    }
+  }, [selectedChannel?.id, selectedChannel?.ttsEngine, selectedChannel?.voice, elevenLabs.voices]);
+
+  const handleSelectProfile = (channelId: string, profileId: VoiceProfileId) => {
+    const spec = getVoiceProfileSpec(profileId);
+    updateChannel(channelId, {
+      voiceProfile: profileId,
+      name: spec.label,
+      ttsEngine: 'edge',
+      voice: getVoiceForProfileAndLanguage(profileId, targetLang),
+      rate: spec.defaultRate,
+      pitch: spec.defaultPitch,
+    });
+  };
+
+  const addSpeakerChannel = () => {
+    if (speakerChannels.length >= MAX_SPEAKER_CHANNELS) return;
+    const usedIds = new Set(speakerChannels.map((c) => c.id));
+    const template =
+      DEFAULT_SPEAKER_CHANNELS.find((d) => !usedIds.has(d.id)) ||
+      DEFAULT_SPEAKER_CHANNELS[speakerChannels.length % DEFAULT_SPEAKER_CHANNELS.length];
+    const next = [
+      ...speakerChannels,
+      {
+        ...template,
+        voice: getVoiceForProfileAndLanguage(template.voiceProfile, targetLang),
+      },
+    ];
+    onChangeSpeakerChannels(next);
+    setSelectedChannelId(template.id);
+  };
+
+  const removeSpeakerChannel = (channelId: string) => {
+    if (speakerChannels.length <= 1) return;
+    const next = speakerChannels.filter((c) => c.id !== channelId);
+    onChangeSpeakerChannels(next);
+    if (selectedChannelId === channelId) {
+      setSelectedChannelId(next[0].id);
+    }
+  };
+
+  const applyPreset = (preset: MasteringPreset) => {
+    setActivePreset(preset.id);
+    const mappedVoice =
+      preset.patch.voice === 'ka-GE-EkaNeural'
+        ? targetLangSpec.femaleEdgeVoice
+        : targetLangSpec.maleEdgeVoice;
+    const localizedPatch = { ...preset.patch, voice: mappedVoice };
+    onChangeSettings(localizedPatch);
+    if (speakerChannels[0]) {
+      updateChannel(speakerChannels[0].id, {
+        ...(localizedPatch.ttsEngine ? { ttsEngine: localizedPatch.ttsEngine } : {}),
+        voice: mappedVoice,
+        ...(typeof localizedPatch.rate === 'number' ? { rate: localizedPatch.rate } : {}),
+        ...(typeof localizedPatch.pitch === 'number' ? { pitch: localizedPatch.pitch } : {}),
+      });
+    }
+  };
+
+  const handleManualChange = (patch: Partial<TtsMixSettings>) => {
+    setActivePreset(null);
+    onChangeSettings(patch);
+    if (
+      selectedChannel &&
+      (patch.ttsEngine !== undefined ||
+        patch.voice !== undefined ||
+        patch.rate !== undefined ||
+        patch.pitch !== undefined)
+    ) {
+      updateChannel(selectedChannel.id, {
+        ...(patch.ttsEngine !== undefined ? { ttsEngine: patch.ttsEngine } : {}),
+        ...(patch.voice !== undefined ? { voice: patch.voice } : {}),
+        ...(patch.rate !== undefined ? { rate: patch.rate } : {}),
+        ...(patch.pitch !== undefined ? { pitch: patch.pitch } : {}),
+      });
+    }
+  };
+
+  const handleEngineSwitch = (nextEngine: TtsEngine) => {
+    if (nextEngine === 'gemini' && !health?.geminiConfigured) return;
+    const activeVoice = selectedChannel?.voice || settings.voice;
+    let nextVoice = activeVoice;
+    if (nextEngine === 'edge' && !edgeVoices.some((v) => v.id === nextVoice)) {
+      nextVoice = getVoiceForProfileAndLanguage(selectedChannel?.voiceProfile, targetLang);
+    } else if (nextEngine === 'gemini' && !GEMINI_VOICES.some((v) => v.id === nextVoice)) {
+      nextVoice = 'Charon';
+    } else if (nextEngine === 'elevenlabs') {
+      const existingMatch = elevenLabs.voices.find((v) => v.voiceId === nextVoice);
+      const chosen = existingMatch || elevenLabs.voices[0];
+      nextVoice = chosen?.voiceId || '';
+      const nextElSettings = {
+        ...(selectedChannel?.elevenLabs || createDefaultElevenLabsSettings(targetLang)),
+        ...(chosen?.name ? { voiceName: chosen.name } : {}),
+      };
+      setActivePreset(null);
+      if (selectedChannel) {
+        updateChannel(selectedChannel.id, {
+          ttsEngine: 'elevenlabs',
+          voice: nextVoice,
+          elevenLabs: nextElSettings,
+        });
+      } else {
+        onChangeSettings({ ttsEngine: 'elevenlabs', voice: nextVoice });
+      }
+      return;
+    }
+    handleManualChange({ ttsEngine: nextEngine, voice: nextVoice });
+  };
+
+  const handleVoicePreview = async (channelOverride?: SpeakerChannel) => {
+    const ch = channelOverride || selectedChannel;
+    setPreviewLoading(true);
+    setPreviewChannelId(ch?.id || null);
+    setPreviewError(null);
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+      setPreviewUrl(null);
+    }
+
+    const matchingSeg = ch
+      ? segments.find((s) => (s.channelId || 'ch1') === ch.id)
+      : segments[0];
+    const sampleText =
+      matchingSeg?.tts_text?.trim() ||
+      segments[0]?.tts_text?.trim() ||
+      targetLangSpec.sampleGreeting;
+
+    try {
+      const blob = await safeFetchAudioBlob('/api/tts-preview', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...elevenLabs.getAuthHeaders(),
+        },
+        body: JSON.stringify({
+          text: sampleText,
+          ttsEngine: ch?.ttsEngine || settings.ttsEngine,
+          voice: ch?.voice || settings.voice,
+          rate: ch?.rate ?? settings.rate,
+          pitch: ch?.pitch ?? settings.pitch,
+          voiceProfile: ch?.voiceProfile,
+          elevenLabs: ch?.elevenLabs,
+          targetLang,
+        }),
+      });
+      const url = URL.createObjectURL(blob);
+      setPreviewUrl(url);
+    } catch (err) {
+      setPreviewError(err instanceof Error ? err.message : 'ხმის ტესტის შეცდომა.');
+    } finally {
+      setPreviewLoading(false);
+      setPreviewChannelId(null);
+    }
+  };
+
+  const handleBgFileSelect = async (file: File | undefined) => {
+    if (!file) return;
+    setBgUploading(true);
+    try {
+      await onUploadBgAudio(file);
+    } finally {
+      setBgUploading(false);
+    }
+  };
+
+  const suppressionLabel =
+    settings.vocalSuppression <= 0.04
+      ? t.mixer.suppressionStrong
+      : settings.vocalSuppression <= 0.09
+        ? t.mixer.suppressionMed
+        : t.mixer.suppressionSoft;
+
+  const ch1 = speakerChannels[0];
+  const voiceShortName =
+    settings.ttsEngine === 'elevenlabs'
+      ? `ElevenLabs (${ch1?.elevenLabs?.voiceName || settings.voice || 'Voice'})`
+      : settings.ttsEngine === 'gtts'
+        ? `Google TTS (${targetLangSpec.code.toUpperCase()})`
+        : settings.ttsEngine === 'gemini'
+          ? `Gemini ${settings.voice}`
+          : settings.voice === targetLangSpec.femaleEdgeVoice
+            ? `Edge ${targetLangSpec.femaleVoiceLabel}`
+            : `Edge ${targetLangSpec.maleVoiceLabel}`;
+
+  const mixChainLabel =
+    settings.mixMode === 'pure_georgian'
+      ? `${t.mixer.mixPureDub} (${targetLangSpec.code.toUpperCase()})`
+      : settings.mixMode === 'custom_bg_or_ai'
+        ? `Custom/AI + Ducking (${Math.round(settings.musicVolume * 100)}%)`
+        : `FFmpeg + Ducking (${Math.round(settings.musicVolume * 100)}%)`;
+
+  return (
+    <section id="section-tts" className="studio-panel overflow-hidden rounded-2xl">
+      {/* Collapsible Header */}
+      <div
+        className={`flex items-start justify-between gap-3 px-4 py-4 sm:px-6 sm:py-5 ${
+          isOpen ? 'border-b border-slate-900/10 dark:border-white/[0.07]' : ''
+        }`}
+      >
+        <button
+          type="button"
+          onClick={onToggleOpen}
+          aria-expanded={isOpen}
+          className="flex flex-1 min-w-0 items-start gap-3 text-left cursor-pointer group"
+        >
+          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/[0.09] bg-white dark:bg-[#080b12] font-mono text-xs font-semibold text-[#9a6b15] dark:text-[#e8c474] group-hover:border-[#d4a853]/50 transition-colors">
+            03
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold tracking-tight text-slate-900 dark:text-slate-50 sm:text-lg">
+              {t.mixer.title} · {getTargetLangDisplayName(targetLang, uiLang)}
+            </h2>
+            <p className="mt-0.5 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+              {isOpen
+                ? t.mixer.subtitle
+                : `${voiceShortName} · ${mixChainLabel} · atempo ≤${settings.maxAtempo.toFixed(2)}×`}
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleOpen}
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-900/12 dark:border-white/[0.09] bg-white dark:bg-[#080b12] px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-slate-900/25 dark:hover:border-white/20 hover:text-slate-950 dark:hover:text-white transition-colors cursor-pointer"
+        >
+          {isOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          <span>{isOpen ? t.common.collapse : t.common.expand}</span>
+        </button>
+      </div>
+
+      {isOpen && (
+        <>
+          {/* One-Click Studio Mastering Presets Strip */}
+          <div className="border-b border-slate-900/10 dark:border-white/[0.06] bg-slate-100/80 dark:bg-[#090d16]/85 px-4 py-3.5 sm:px-6">
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-[#9a6b15] dark:text-[#e8c474]">
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span>სწრაფი მასტერინგ-პრესეტები (1 კლიკით)</span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {MASTERING_PRESETS.map((preset) => {
+                const selected = activePreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                    className={`rounded-xl border px-3.5 py-2.5 text-left transition-all cursor-pointer ${
+                      selected
+                        ? 'border-[#d4a853]/50 bg-[#d4a853]/12 text-slate-900 dark:text-slate-50'
+                        : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] text-slate-700 dark:text-slate-300 hover:border-slate-900/20 dark:hover:border-white/15 hover:bg-slate-50 dark:hover:bg-[#0d121d]'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold">{preset.label}</div>
+                    <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">{preset.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Multi-Speaker Audio Channels & Studio Mixer Rack */}
+          <div className="border-b border-slate-900/10 dark:border-white/[0.06] bg-slate-100/70 dark:bg-[#070a11] px-4 py-4 sm:px-6 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                <Mic2 className="h-4 w-4 text-[#9a6b15] dark:text-[#e8c474] shrink-0" />
+                <span>{t.mixer.channelsTitle}</span>
+                <span className="font-mono text-slate-500 tabular-nums">
+                  · {speakerChannels.length} / {MAX_SPEAKER_CHANNELS}
+                </span>
+              </div>
+              {speakerChannels.length < MAX_SPEAKER_CHANNELS && (
+                <button
+                  type="button"
+                  onClick={addSpeakerChannel}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#d4a853]/35 bg-[#d4a853]/10 px-2.5 py-1 text-xs font-medium text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{t.mixer.addChannel}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {speakerChannels.map((ch) => {
+                const isSelected = selectedChannel?.id === ch.id;
+                const assignedCount = segments.filter(
+                  (s) => (s.channelId || speakerChannels[0]?.id) === ch.id,
+                ).length;
+
+                return (
+                  <div
+                    key={ch.id}
+                    onClick={() => setSelectedChannelId(ch.id)}
+                    className={`rounded-xl border p-3 transition-all cursor-pointer ${
+                      isSelected
+                        ? 'border-[#d4a853]/55 bg-[#d4a853]/[0.08]'
+                        : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#0b101b] hover:border-slate-900/20 dark:hover:border-white/15'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: ch.color }}
+                        />
+                        <input
+                          type="text"
+                          value={ch.name}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => updateChannel(ch.id, { name: e.target.value })}
+                          className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none"
+                        />
+                      </div>
+                      {speakerChannels.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeSpeakerChannel(ch.id);
+                          }}
+                          title="არხის წაშლა"
+                          className="rounded p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+
+                    <select
+                      value={ch.voiceProfile || 'man'}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) =>
+                        handleSelectProfile(ch.id, e.target.value as VoiceProfileId)
+                      }
+                      aria-label={`${ch.name} პერსონაჟის ხმა`}
+                      className="mt-2 w-full rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2 py-1.5 text-[11px] text-slate-800 dark:text-slate-200 focus:border-[#d4a853]/60 focus:outline-none"
+                    >
+                      {VOICE_PROFILES.map((prof) => (
+                        <option key={prof.id} value={prof.id}>
+                          {prof.label}
+                        </option>
+                      ))}
+                    </select>
+
+                    <div className="mt-2 flex items-center justify-between font-mono text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                      <span>{assignedCount} სეგმენტი</span>
+                      <span>ხმა {Math.round((ch.volume ?? 1) * 100)}%</span>
+                    </div>
+
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={1.4}
+                      step={0.05}
+                      value={ch.volume ?? 1.0}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) =>
+                        updateChannel(ch.id, { volume: Number(e.target.value) })
+                      }
+                      aria-label={`${ch.name} ხმის დონე`}
+                      className="studio-range mt-2 w-full cursor-pointer"
+                    />
+
+                    <div className="mt-2.5 flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            updateChannel(ch.id, { muted: !ch.muted });
+                          }}
+                          className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold cursor-pointer ${
+                            ch.muted
+                              ? 'border-rose-500/50 bg-rose-500/20 text-rose-700 dark:text-rose-300'
+                              : 'border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                          }`}
+                          title="არხის დადუმება (Mute)"
+                        >
+                          M
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            updateChannel(ch.id, { solo: !ch.solo });
+                          }}
+                          className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold cursor-pointer ${
+                            ch.solo
+                              ? 'border-[#d4a853]/60 bg-[#d4a853]/25 text-[#7c5310] dark:text-[#f4d794]'
+                              : 'border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                          }`}
+                          title="მხოლოდ ეს არხი (Solo)"
+                        >
+                          S
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={previewLoading}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleVoicePreview(ch);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2 py-0.5 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#d4a853]/50 hover:text-[#7c5310] dark:hover:text-[#f4d794] cursor-pointer disabled:opacity-45"
+                      >
+                        {previewLoading && previewChannelId === ch.id ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Play className="h-2.5 w-2.5 fill-current" />
+                        )}
+                        <span>{uiLang === 'en' ? 'Test' : uiLang === 'ru' ? 'Тест' : 'ტესტი'}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Main Mastering Console Grid */}
+          <div className="grid grid-cols-1 gap-8 p-4 sm:p-6 lg:grid-cols-12">
+            {/* Left: Active Speaker Channel Voice & TTS Controls */}
+            <div className="space-y-5 lg:col-span-6 min-w-0">
+              <div>
+                <h3 className="mb-3 flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <Volume2 className="h-4 w-4 text-[#9a6b15] dark:text-[#e8c474]" />
+                  <span>
+                    {uiLang === 'en' ? 'Voice Engine' : uiLang === 'ru' ? 'Голосовой движок' : 'ხმის ძრავი'} — {selectedChannel?.name || 'Speaker 1'}
+                  </span>
+                </h3>
+
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => handleEngineSwitch('edge')}
+                    className={`flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all cursor-pointer ${
+                      (selectedChannel?.ttsEngine || settings.ttsEngine) === 'edge'
+                        ? 'border-[#d4a853]/55 bg-[#d4a853]/[0.09] text-slate-900 dark:text-slate-50'
+                        : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] text-slate-700 dark:text-slate-300 hover:border-slate-900/20 dark:hover:border-white/15'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium">
+                        Microsoft Edge Neural TTS — {t.common.free}
+                      </div>
+                      <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                        {uiLang === 'en'
+                          ? `Natural neural voices (${targetLangSpec.labelEn}) · Automatic fallback`
+                          : uiLang === 'ru'
+                            ? `Естественные нейронные голоса (${targetLangSpec.nativeName}) · Авторезерв`
+                            : `ბუნებრივი ნეირალური ხმები (${targetLangSpec.labelKa}) · ავტომატური სარეზერვო დაცვით`}
+                      </div>
+                    </div>
+                    <span className="font-mono text-xs font-medium text-emerald-700 dark:text-emerald-400 shrink-0">
+                      0 ₾
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleEngineSwitch('gtts')}
+                    className={`flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all cursor-pointer ${
+                      (selectedChannel?.ttsEngine || settings.ttsEngine) === 'gtts'
+                        ? 'border-[#d4a853]/55 bg-[#d4a853]/[0.09] text-slate-900 dark:text-slate-50'
+                        : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] text-slate-700 dark:text-slate-300 hover:border-slate-900/20 dark:hover:border-white/15'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium">
+                        Google Translate TTS — {t.common.free}
+                      </div>
+                      <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                        {uiLang === 'en'
+                          ? `Fast, reliable free synthesis (${targetLangSpec.labelEn})`
+                          : uiLang === 'ru'
+                            ? `Быстрый бесплатный синтез (${targetLangSpec.nativeName})`
+                            : `სწრაფი და სტაბილური უფასო სინთეზი (${targetLangSpec.labelKa}) ავტომატური დაყოფით`}
+                      </div>
+                    </div>
+                    <span className="font-mono text-xs font-medium text-emerald-700 dark:text-emerald-400 shrink-0">
+                      0 ₾
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!health?.geminiConfigured}
+                    title={
+                      health?.geminiConfigured
+                        ? 'Gemini 3.8 Flash TTS'
+                        : uiLang === 'en'
+                          ? 'Requires server GEMINI_API_KEY — free Edge TTS works without a key'
+                          : uiLang === 'ru'
+                            ? 'Требуется GEMINI_API_KEY на сервере — бесплатный Edge TTS работает без ключа'
+                            : 'საჭიროებს GEMINI_API_KEY-ს სერვერზე — უფასო Edge TTS სრულად მუშაობს გასაღების გარეშე'
+                    }
+                    onClick={() => handleEngineSwitch('gemini')}
+                    className={`flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all ${
+                      !health?.geminiConfigured
+                        ? 'cursor-not-allowed border-slate-900/8 dark:border-white/[0.05] bg-slate-100/60 dark:bg-[#080b12]/50 text-slate-500'
+                        : (selectedChannel?.ttsEngine || settings.ttsEngine) === 'gemini'
+                          ? 'cursor-pointer border-[#d4a853]/55 bg-[#d4a853]/[0.09] text-slate-900 dark:text-slate-50'
+                          : 'cursor-pointer border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] text-slate-700 dark:text-slate-300 hover:border-slate-900/20 dark:hover:border-white/15'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium">
+                        Gemini 3.8 Flash TTS
+                      </div>
+                      <div className="mt-0.5 text-xs text-slate-500">
+                        {health?.geminiConfigured
+                          ? uiLang === 'en'
+                            ? 'Charon, Orus, Kore, Aoede — expressive studio voices'
+                            : uiLang === 'ru'
+                              ? 'Charon, Orus, Kore, Aoede — выразительные студийные голоса'
+                              : 'Charon, Orus, Kore, Aoede — ექსპრესიული სტუდიური ხმები'
+                          : uiLang === 'en'
+                            ? 'Disabled: server GEMINI_API_KEY is not configured'
+                            : uiLang === 'ru'
+                              ? 'Отключено: GEMINI_API_KEY не настроен на сервере'
+                              : 'გამორთულია: სერვერზე GEMINI_API_KEY არ არის მითითებული'}
+                      </div>
+                    </div>
+                    <span className="font-mono text-xs text-slate-500 shrink-0">API</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleEngineSwitch('elevenlabs')}
+                    className={`flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all cursor-pointer ${
+                      (selectedChannel?.ttsEngine || settings.ttsEngine) === 'elevenlabs'
+                        ? 'border-[#d4a853]/60 bg-[#d4a853]/[0.11] text-slate-900 dark:text-slate-50'
+                        : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] text-slate-700 dark:text-slate-300 hover:border-[#d4a853]/35'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium">
+                        ElevenLabs Studio TTS (Eleven v3 · Cloned Voices)
+                      </div>
+                      <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                        {elevenLabs.connected
+                          ? uiLang === 'en'
+                            ? `Connected · ${elevenLabs.voices.length} voices ready · Full parameter control`
+                            : uiLang === 'ru'
+                              ? `Подключено · ${elevenLabs.voices.length} голосов · Полный контроль параметров`
+                              : `დაკავშირებულია · ${elevenLabs.voices.length} ხმა მზადაა · სრული პარამეტრებით`
+                          : uiLang === 'en'
+                            ? 'Enter your ElevenLabs API key locally · Cloned & library voices + quota'
+                            : uiLang === 'ru'
+                              ? 'Введите ваш ElevenLabs API ключ локально · Клоны, библиотека и квота'
+                              : 'შეიყვანეთ თქვენი ElevenLabs API გასაღები · კლონირებული და ბიბლიოთეკის ხმები'}
+                      </div>
+                    </div>
+                    <span
+                      className={`font-mono text-xs font-medium shrink-0 ${
+                        elevenLabs.connected
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-[#9a6b15] dark:text-[#e8c474]'
+                      }`}
+                    >
+                      {elevenLabs.connected ? '✓ LIVE' : 'API KEY'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {(selectedChannel?.ttsEngine || settings.ttsEngine) === 'edge' && (
+                <div className="space-y-4 border-t border-slate-900/10 dark:border-white/[0.07] pt-4">
+                  <div>
+                    <label
+                      htmlFor="edge-voice-select"
+                      className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                    >
+                      {uiLang === 'en' ? 'Speaker Voice' : uiLang === 'ru' ? 'Голос диктора' : 'დიქტორის ხმა'} · {targetLangSpec.nativeName} ({selectedChannel?.name})
+                    </label>
+                    <select
+                      id="edge-voice-select"
+                      value={selectedChannel?.voice || settings.voice}
+                      onChange={(e) => handleManualChange({ voice: e.target.value })}
+                      className="studio-inset w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                    >
+                      {edgeVoices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between text-xs">
+                        <span className="text-slate-600 dark:text-slate-400">
+                          {uiLang === 'en' ? 'Speech Rate' : uiLang === 'ru' ? 'Темп речи' : 'მეტყველების ტემპი'}
+                        </span>
+                        <span className="font-mono text-[#9a6b15] dark:text-[#e8c474] tabular-nums">
+                          {(selectedChannel?.rate ?? settings.rate) >= 0
+                            ? `+${selectedChannel?.rate ?? settings.rate}%`
+                            : `${selectedChannel?.rate ?? settings.rate}%`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-20}
+                        max={25}
+                        step={1}
+                        value={selectedChannel?.rate ?? settings.rate}
+                        onChange={(e) => handleManualChange({ rate: Number(e.target.value) })}
+                        className="studio-range w-full cursor-pointer"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between text-xs">
+                        <span className="text-slate-600 dark:text-slate-400">
+                          {uiLang === 'en' ? 'Pitch' : uiLang === 'ru' ? 'Тон (Pitch)' : 'ტონალობა (Pitch)'}
+                        </span>
+                        <span className="font-mono text-[#9a6b15] dark:text-[#e8c474] tabular-nums">
+                          {(selectedChannel?.pitch ?? settings.pitch) >= 0
+                            ? `+${selectedChannel?.pitch ?? settings.pitch} Hz`
+                            : `${selectedChannel?.pitch ?? settings.pitch} Hz`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-20}
+                        max={20}
+                        step={1}
+                        value={selectedChannel?.pitch ?? settings.pitch}
+                        onChange={(e) => handleManualChange({ pitch: Number(e.target.value) })}
+                        className="studio-range w-full cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {(selectedChannel?.ttsEngine || settings.ttsEngine) === 'gemini' && (
+                <div className="border-t border-slate-900/10 dark:border-white/[0.07] pt-4">
+                  <label
+                    htmlFor="gemini-voice-select"
+                    className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    Gemini 3.8 ({selectedChannel?.name})
+                  </label>
+                  <select
+                    id="gemini-voice-select"
+                    value={selectedChannel?.voice || settings.voice}
+                    onChange={(e) => handleManualChange({ voice: e.target.value })}
+                    className="studio-inset w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                  >
+                    {GEMINI_VOICES.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {(selectedChannel?.ttsEngine || settings.ttsEngine) === 'elevenlabs' && (
+                <div className="border-t border-slate-900/10 dark:border-white/[0.07] pt-4">
+                  <ElevenLabsChannelPanel
+                    elevenLabs={elevenLabs}
+                    selectedVoiceId={selectedChannel?.voice || settings.voice || ''}
+                    channelSettings={selectedChannel?.elevenLabs}
+                    targetLang={targetLang}
+                    uiLang={uiLang}
+                    estimatedChars={estimatedElevenLabsChars}
+                    onSelectVoice={(voice) => {
+                      if (!selectedChannel) return;
+                      updateChannel(selectedChannel.id, {
+                        ttsEngine: 'elevenlabs',
+                        voice: voice.voiceId,
+                        elevenLabs: {
+                          ...(selectedChannel.elevenLabs || createDefaultElevenLabsSettings(targetLang)),
+                          voiceName: voice.name,
+                        },
+                      });
+                    }}
+                    onChangeSettings={(nextEl) => {
+                      if (!selectedChannel) return;
+                      updateChannel(selectedChannel.id, {
+                        elevenLabs: nextEl,
+                      });
+                    }}
+                  />
+                </div>
+              )}
+
+              {/* Voice Audition Test */}
+              <div className="flex flex-wrap items-center gap-3 border-t border-slate-900/10 dark:border-white/[0.07] pt-4">
+                <button
+                  type="button"
+                  disabled={previewLoading}
+                  onClick={() => void handleVoicePreview()}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[#d4a853]/35 bg-[#d4a853]/10 px-4 py-2 text-xs font-medium text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {previewLoading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                  )}
+                  <span>{t.mixer.previewVoice}</span>
+                </button>
+
+                {previewUrl && (
+                  <audio src={previewUrl} controls autoPlay className="h-9 w-full min-w-0 sm:flex-1" />
+                )}
+
+                {previewError && <p className="text-xs text-rose-600 dark:text-rose-400">{previewError}</p>}
+              </div>
+            </div>
+
+            {/* Right: Background Music & Vocal Suppression */}
+            <div className="space-y-5 lg:col-span-6 min-w-0">
+              <div>
+                <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <Music className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+                  <span>{t.mixer.audioMixTitle}</span>
+                </h3>
+
+                <div className="space-y-2.5">
+                  <label
+                    className={`block rounded-xl border px-4 py-3 transition-all cursor-pointer ${
+                      settings.mixMode === 'keep_music_free'
+                        ? 'border-emerald-500/50 bg-emerald-500/[0.07]'
+                        : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] hover:border-slate-900/20 dark:hover:border-white/15'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="radio"
+                        name="mixMode"
+                        checked={settings.mixMode === 'keep_music_free'}
+                        onChange={() => handleManualChange({ mixMode: 'keep_music_free' })}
+                        className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {t.mixer.mixKeepMusic}
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                          {t.mixer.mixKeepMusicDesc}
+                        </p>
+
+                        {settings.mixMode === 'keep_music_free' && (
+                          <div className="mt-3.5 grid grid-cols-1 gap-4 border-t border-slate-900/10 dark:border-white/[0.07] pt-3 sm:grid-cols-2">
+                            <div>
+                              <div className="mb-1.5 flex justify-between text-xs">
+                                <span className="text-slate-600 dark:text-slate-400">{t.mixer.bgVolumeLabel}</span>
+                                <span className="font-mono text-[#9a6b15] dark:text-[#e8c474] tabular-nums">
+                                  {Math.round(settings.musicVolume * 100)}%
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.1}
+                                max={1.0}
+                                step={0.05}
+                                value={settings.musicVolume}
+                                onChange={(e) =>
+                                  handleManualChange({ musicVolume: Number(e.target.value) })
+                                }
+                                className="studio-range w-full cursor-pointer"
+                              />
+                            </div>
+
+                            <div>
+                              <div className="mb-1.5 flex justify-between text-xs">
+                                <span className="text-slate-600 dark:text-slate-400">{t.mixer.vocalSuppressionLabel}</span>
+                                <span className="font-mono text-[#9a6b15] dark:text-[#e8c474]">{suppressionLabel}</span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.02}
+                                max={0.15}
+                                step={0.01}
+                                value={settings.vocalSuppression}
+                                onChange={(e) =>
+                                  handleManualChange({ vocalSuppression: Number(e.target.value) })
+                                }
+                                className="studio-range w-full cursor-pointer"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </label>
+
+                  <label
+                    className={`block rounded-xl border px-4 py-3 transition-all cursor-pointer ${
+                      settings.mixMode === 'pure_georgian'
+                        ? 'border-[#d4a853]/50 bg-[#d4a853]/[0.07]'
+                        : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] hover:border-slate-900/20 dark:hover:border-white/15'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="radio"
+                        name="mixMode"
+                        checked={settings.mixMode === 'pure_georgian'}
+                        onChange={() => handleManualChange({ mixMode: 'pure_georgian' })}
+                        className="mt-0.5 h-4 w-4 shrink-0 text-[#d4a853]"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-slate-100">
+                          <span>{t.mixer.mixPureDub}</span>
+                          <VolumeX className="h-3.5 w-3.5 shrink-0 text-slate-600 dark:text-slate-400" />
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                          {t.mixer.mixPureDubDesc}
+                        </p>
+                      </div>
+                    </div>
+                  </label>
+
+                  <label
+                    className={`block rounded-xl border px-4 py-3 transition-all cursor-pointer ${
+                      settings.mixMode === 'custom_bg_or_ai'
+                        ? 'border-[#d4a853]/50 bg-[#d4a853]/[0.07]'
+                        : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] hover:border-slate-900/20 dark:hover:border-white/15'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="radio"
+                        name="mixMode"
+                        checked={settings.mixMode === 'custom_bg_or_ai'}
+                        onChange={() => handleManualChange({ mixMode: 'custom_bg_or_ai' })}
+                        className="mt-0.5 h-4 w-4 shrink-0 text-[#d4a853]"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {t.mixer.mixCustomAi}
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                          {t.mixer.mixCustomAiDesc}
+                        </p>
+
+                        {settings.mixMode === 'custom_bg_or_ai' && (
+                          <div className="mt-3.5 space-y-3 border-t border-slate-900/10 dark:border-white/[0.07] pt-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <input
+                                ref={bgInputRef}
+                                type="file"
+                                accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg"
+                                className="hidden"
+                                onChange={(e) => void handleBgFileSelect(e.target.files?.[0])}
+                              />
+                              <div className="flex items-center gap-2 text-xs min-w-0">
+                                {job.hasCustomBg ? (
+                                  <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 min-w-0">
+                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                                    <span className="truncate">
+                                      {job.customBgName || t.mixer.bgUploaded}
+                                    </span>
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-600 dark:text-slate-400">
+                                    {t.mixer.bgNotUploaded}
+                                  </span>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                disabled={bgUploading}
+                                onClick={() => bgInputRef.current?.click()}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/10 bg-slate-100 dark:bg-[#101522] px-3 py-1.5 text-xs text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                              >
+                                {bgUploading ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Upload className="h-3.5 w-3.5" />
+                                )}
+                                <span>{t.mixer.uploadAudio}</span>
+                              </button>
+                            </div>
+
+                            <div className="flex items-center gap-2 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#0a0f1a] px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400">
+                              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#9c6e18] dark:text-[#e8c474]" />
+                              <span>
+                                {health?.replicateConfigured
+                                  ? t.mixer.replicateActive
+                                  : t.mixer.replicateInactive}
+                              </span>
+                            </div>
+
+                            <div>
+                              <div className="mb-1.5 flex justify-between text-xs">
+                                <span className="text-slate-600 dark:text-slate-400">{t.mixer.bgVolumeLabel}</span>
+                                <span className="font-mono text-[#9a6b15] dark:text-[#e8c474] tabular-nums">
+                                  {Math.round(settings.musicVolume * 100)}%
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.1}
+                                max={1.0}
+                                step={0.05}
+                                value={settings.musicVolume}
+                                onChange={(e) =>
+                                  handleManualChange({ musicVolume: Number(e.target.value) })
+                                }
+                                className="studio-range w-full cursor-pointer"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Live Signal Chain Preview */}
+          <div className="border-t border-slate-900/10 dark:border-white/[0.06] bg-slate-100/90 dark:bg-[#080b12]/90 px-4 py-3 sm:px-6">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 font-mono text-[11px] text-slate-600 dark:text-slate-400">
+              <span className="text-[#9a6b15] dark:text-[#e8c474] font-medium">{t.mixer.signalChainLabel}</span>
+              <span className="text-slate-800 dark:text-slate-200">{voiceShortName}</span>
+              <ArrowRight className="h-3 w-3 text-slate-500 shrink-0" />
+              <span className="text-slate-800 dark:text-slate-200">
+                44.1kHz PCM ({settings.strictSync ? 'Pause-First · ' : ''}minGap {(settings.minGap ?? 0.08).toFixed(2)}s · ≤{settings.maxAtempo.toFixed(2)}×)
+              </span>
+              <ArrowRight className="h-3 w-3 text-slate-500 shrink-0" />
+              <span className="text-slate-800 dark:text-slate-200">{mixChainLabel}</span>
+              <ArrowRight className="h-3 w-3 text-slate-500 shrink-0" />
+              <span className="text-emerald-700 dark:text-emerald-400">
+                H.264 MP4 + AAC 192k{settings.embedSubtitles ? ` + ${targetLang.toUpperCase()} VTT/SRT` : ''}
+              </span>
+            </div>
+          </div>
+
+          {/* Sync Settings & Mastering Render CTA */}
+          <div className="flex flex-col gap-5 border-t border-slate-900/10 dark:border-white/[0.07] bg-slate-50/90 dark:bg-[#0a0e18] px-4 py-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6">
+            <div className="flex w-full flex-col gap-4 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-6">
+              <div className="w-full sm:w-52">
+                <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                    <Sliders className="h-3.5 w-3.5 shrink-0 text-slate-600 dark:text-slate-400" />
+                    <span>{t.mixer.maxSpeedLabel}</span>
+                  </span>
+                  <span className="font-mono font-medium text-[#9a6b15] dark:text-[#e8c474] tabular-nums shrink-0">
+                    {settings.maxAtempo.toFixed(2)}×
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={1.0}
+                  max={1.8}
+                  step={0.05}
+                  value={settings.maxAtempo}
+                  onChange={(e) => handleManualChange({ maxAtempo: Number(e.target.value) })}
+                  className="studio-range w-full cursor-pointer"
+                />
+              </div>
+
+              <div className="w-full sm:w-52">
+                <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-700 dark:text-slate-300">
+                    {uiLang === 'en'
+                      ? 'Min Pause (No Slowdown)'
+                      : uiLang === 'ru'
+                        ? 'Мин. пауза (без замедл.)'
+                        : 'მინ. პაუზა (შენელების გარეშე)'}
+                  </span>
+                  <span className="font-mono font-medium text-[#9a6b15] dark:text-[#e8c474] tabular-nums shrink-0">
+                    {(settings.minGap ?? 0.08).toFixed(2)}{uiLang === 'en' ? 's' : uiLang === 'ru' ? 'с' : 'წმ'}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.05}
+                  max={0.4}
+                  step={0.01}
+                  value={settings.minGap ?? 0.08}
+                  onChange={(e) => handleManualChange({ minGap: Number(e.target.value) })}
+                  className="studio-range w-full cursor-pointer"
+                />
+              </div>
+
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-5">
+                <label className="inline-flex items-start sm:items-center gap-2.5 text-xs sm:text-sm text-slate-800 dark:text-slate-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={settings.strictSync}
+                    onChange={(e) => handleManualChange({ strictSync: e.target.checked })}
+                    className="mt-0.5 sm:mt-0 h-4 w-4 shrink-0 rounded border-slate-600 bg-white dark:bg-[#080b12] text-emerald-500"
+                  />
+                  <span>{t.mixer.strictSyncLabel}</span>
+                </label>
+
+                <label className="inline-flex items-start sm:items-center gap-2.5 text-xs sm:text-sm text-slate-800 dark:text-slate-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={settings.embedSubtitles}
+                    onChange={(e) => handleManualChange({ embedSubtitles: e.target.checked })}
+                    className="mt-0.5 sm:mt-0 h-4 w-4 shrink-0 rounded border-slate-600 bg-white dark:bg-[#080b12] text-emerald-500"
+                  />
+                  <span>{t.mixer.embedSubtitlesLabel}</span>
+                </label>
+
+                {health?.geminiConfigured && (
+                  <div className="inline-flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-start sm:items-center gap-2 text-xs sm:text-sm text-slate-800 dark:text-slate-200 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(settings.aiFitDuration)}
+                        onChange={(e) => handleManualChange({ aiFitDuration: e.target.checked })}
+                        className="mt-0.5 sm:mt-0 h-4 w-4 shrink-0 rounded border-slate-600 bg-white dark:bg-[#080b12] text-[#d4a853]"
+                      />
+                      <span>
+                        {uiLang === 'en'
+                          ? 'AI Auto-Fit Duration'
+                          : uiLang === 'ru'
+                            ? 'AI авто-подгонка длит.'
+                            : 'AI-ით ხანგრძლივობის ავტო-მორგება'}
+                      </span>
+                    </label>
+
+                    {settings.aiFitDuration && (
+                      <select
+                        value={settings.aiFitMeasureMode || 'edge_tts'}
+                        onChange={(e) =>
+                          handleManualChange({
+                            aiFitMeasureMode: e.target.value as DurationFitMeasureMode,
+                          })
+                        }
+                        aria-label="AI auto-fit measurement mode"
+                        className="studio-inset rounded-lg px-2 py-1 text-[11px] font-medium text-[#7c5310] dark:text-[#f4d794] focus:border-[#d4a853]/60 focus:outline-none cursor-pointer"
+                      >
+                        <option value="edge_tts">
+                          {uiLang === 'en' ? 'Edge TTS (Free)' : uiLang === 'ru' ? 'Edge TTS (0 ₾)' : 'Edge TTS (0 ₾)'}
+                        </option>
+                        <option value="fast_chars">
+                          {uiLang === 'en' ? 'Fast (0 TTS)' : uiLang === 'ru' ? 'Быстро (0 TTS)' : 'სწრაფი (0 TTS)'}
+                        </option>
+                        <option value="active_tts">
+                          {uiLang === 'en' ? 'Active TTS (Reused)' : uiLang === 'ru' ? 'Выбранный TTS (кэш)' : 'არჩეული TTS (კეშით)'}
+                        </option>
+                      </select>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={isRendering || segments.length === 0}
+              onClick={() => void onStartRender()}
+              className="btn-vip-emerald inline-flex w-full sm:w-auto items-center justify-center gap-2.5 rounded-xl px-5 py-3 sm:px-6 text-sm font-semibold leading-snug text-center transition-all disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+            >
+              {isRendering ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+              ) : (
+                <Volume2 className="h-4 w-4 shrink-0" />
+              )}
+              <span>
+                {isRendering ? t.mixer.renderingBtn : t.mixer.renderBtn}
+              </span>
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

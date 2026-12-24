@@ -1,0 +1,1664 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  ExternalLink,
+  Megaphone,
+  RefreshCw,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AdminConsoleView } from './components/AdminConsoleView';
+import { BillingView } from './components/BillingView';
+import { ChannelImporterView } from './components/ChannelImporterView';
+import { Header, type ActiveProgressInfo } from './components/Header';
+import { JsonAudioStudioView } from './components/JsonAudioStudioView';
+import { MobileBottomNav } from './components/MobileBottomNav';
+import { ProjectsArchiveView } from './components/ProjectsArchiveView';
+import { SessionRecoveryBanner } from './components/SessionRecoveryBanner';
+import { SidebarNav } from './components/SidebarNav';
+import { StepResultCard } from './components/StepResultCard';
+import { StepSourceCard } from './components/StepSourceCard';
+import { StepSyncEditor } from './components/StepSyncEditor';
+import { StepTtsMixCard, type TtsMixSettings } from './components/StepTtsMixCard';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  auth,
+  createGoogleAccountPickerProvider,
+  describeFirebaseAuthError,
+  formatUserFacingError,
+  isInsideIframe,
+} from './firebase';
+import { useElevenLabs } from './hooks/useElevenLabs';
+import { getUiText } from './i18n/translations';
+import {
+  DEFAULT_PLATFORM_CONFIG,
+  adminLoadAllUsers,
+  adminResolvePlanRequest,
+  adminSavePlatformConfig,
+  adminUpdateUserAccount,
+  clearAllLocalData,
+  createPlanUpgradeRequest,
+  deleteCloudChannel,
+  deleteCloudProject,
+  deleteLocalChannel,
+  deleteLocalProject,
+  ensureUserProfile,
+  generateSafeId,
+  loadCloudChannels,
+  loadCloudProjects,
+  loadLocalChannels,
+  loadLocalProjects,
+  loadLocalStorageMode,
+  loadPlanRequests,
+  loadPlatformConfig,
+  recordUserRenderUsage,
+  saveCloudChannel,
+  saveCloudProject,
+  saveLocalChannel,
+  saveLocalProject,
+  saveLocalStorageMode,
+  updateUserStoragePreference,
+} from './services/storageService';
+import {
+  DEFAULT_SPEAKER_CHANNELS,
+  MAX_SPEAKER_CHANNELS,
+  getTargetLanguageSpec,
+  getVoiceForProfileAndLanguage,
+  getVoiceProfileSpec,
+  isValidTargetLanguage,
+  remapChannelsToTargetLanguage,
+  type HealthResponse,
+  type JobStatusResponse,
+  type PlanUpgradeRequestRecord,
+  type PlatformConfigRecord,
+  type PrepareMode,
+  type SavedChannelRecord,
+  type SavedProjectRecord,
+  type Segment,
+  type SpeakerChannel,
+  type StorageMode,
+  type TargetLanguageCode,
+  type ThemeMode,
+  type UiLanguageCode,
+  type UserPlan,
+  type UserProfileRecord,
+  type UserRole,
+  type WorkspaceView,
+} from './shared/dubsync';
+import {
+  getSessionBlocked,
+  isHttpStatus,
+  isSessionCheckError,
+  safeFetchJson,
+  setSessionBlocked,
+  subscribeSessionBlocked,
+  verifyPreviewSession,
+} from './utils/safeFetch';
+
+const DEFAULT_TTS_MIX: TtsMixSettings = {
+  ttsEngine: 'edge',
+  voice: 'ka-GE-GiorgiNeural',
+  rate: 0,
+  pitch: 0,
+  mixMode: 'keep_music_free',
+  musicVolume: 0.5,
+  vocalSuppression: 0.03,
+  maxAtempo: 1.45,
+  minGap: 0.08,
+  aiFitDuration: false,
+  aiFitMeasureMode: 'edge_tts',
+  strictSync: true,
+  embedSubtitles: true,
+};
+
+export default function App() {
+  // Navigation, Theme, UI Language & Target Dubbing Language State
+  const [activeView, setActiveView] = useState<WorkspaceView>('studio');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    try {
+      return localStorage.getItem('dubsync_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+  const [uiLang, setUiLang] = useState<UiLanguageCode>(() => {
+    try {
+      const saved = localStorage.getItem('dubsync_ui_lang');
+      return saved === 'en' || saved === 'ru' || saved === 'ka' ? saved : 'ka';
+    } catch {
+      return 'ka';
+    }
+  });
+  const [targetLang, setTargetLang] = useState<TargetLanguageCode>(() => {
+    try {
+      const saved = localStorage.getItem('dubsync_target_lang') || '';
+      return isValidTargetLanguage(saved) ? saved : 'ka';
+    } catch {
+      return 'ka';
+    }
+  });
+  const [audioProgress, setAudioProgress] = useState<ActiveProgressInfo | null>(null);
+  const [audioResetKey, setAudioResetKey] = useState(0);
+  const [sessionBlocked, setSessionBlockedUi] = useState<boolean>(() => getSessionBlocked());
+  const [verifyingSession, setVerifyingSession] = useState(false);
+  const [hasPendingPrepareRetry, setHasPendingPrepareRetry] = useState(false);
+
+  const lastPreparePayloadRef = useRef<{
+    mode: PrepareMode;
+    url: string;
+    videoFile: File | null;
+    cookiesFile: File | null;
+    segmentsJson: string;
+    sourceLang: string;
+    targetLang: TargetLanguageCode;
+    model: string;
+  } | null>(null);
+
+  const t = getUiText(uiLang);
+
+  // Sync theme to <html class="dark"> & localStorage
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      localStorage.setItem('dubsync_theme', theme);
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.lang = uiLang;
+    try {
+      localStorage.setItem('dubsync_ui_lang', uiLang);
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [uiLang]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('dubsync_target_lang', targetLang);
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [targetLang]);
+
+  // Firebase Auth & SaaS State
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfileRecord | null>(null);
+  const [storageMode, setStorageMode] = useState<StorageMode>(() => loadLocalStorageMode());
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfigRecord>(
+    DEFAULT_PLATFORM_CONFIG,
+  );
+
+  // Projects, Channels, Billing & Admin Data
+  const [cloudProjects, setCloudProjects] = useState<SavedProjectRecord[]>([]);
+  const [localProjects, setLocalProjects] = useState<SavedProjectRecord[]>(() =>
+    loadLocalProjects(),
+  );
+  const [cloudChannels, setCloudChannels] = useState<SavedChannelRecord[]>([]);
+  const [localChannels, setLocalChannels] = useState<SavedChannelRecord[]>(() =>
+    loadLocalChannels(),
+  );
+  const [planRequests, setPlanRequests] = useState<PlanUpgradeRequestRecord[]>([]);
+  const [adminUsers, setAdminUsers] = useState<UserProfileRecord[]>([]);
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [savingProject, setSavingProject] = useState(false);
+
+  // Active Studio Pipeline State
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const elevenLabs = useElevenLabs(Boolean(health?.elevenLabsConfigured));
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [job, setJob] = useState<JobStatusResponse | null>(null);
+  const [segments, setSegments] = useState<Segment[]>([]);
+  const [speakerChannels, setSpeakerChannels] = useState<SpeakerChannel[]>(() =>
+    DEFAULT_SPEAKER_CHANNELS.slice(0, 2),
+  );
+  const [settings, setSettings] = useState<TtsMixSettings>(DEFAULT_TTS_MIX);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [activeSourceUrl, setActiveSourceUrl] = useState<string>('');
+  const [activeProjectTitle, setActiveProjectTitle] = useState<string>('');
+  const [externalPrefill, setExternalPrefill] = useState<{
+    key: number;
+    url?: string;
+    json?: string;
+  }>({ key: 0 });
+  const [audioExternalPrefill, setAudioExternalPrefill] = useState<{
+    key: number;
+    json?: string;
+  }>({ key: 0 });
+  const [audioDraft, setAudioDraft] = useState<{
+    title: string;
+    segments: Segment[];
+    speakerChannels: SpeakerChannel[];
+    duration: number;
+    completed: boolean;
+  } | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [autoRenderAfterPrepare, setAutoRenderAfterPrepare] = useState(false);
+  const [openSections, setOpenSections] = useState({
+    source: true,
+    editor: true,
+    tts: true,
+    result: true,
+  });
+
+  const [authBusy, setAuthBusy] = useState<'signing_in' | 'signing_out' | 'switching' | null>(null);
+  const [authAlert, setAuthAlert] = useState<{ message: string; showOpenNewTab: boolean } | null>(null);
+
+  const syncedJobIdRef = useRef<string | null>(null);
+  const autoRenderTriggeredRef = useRef<string | null>(null);
+  const completedOpenedRef = useRef<number | null>(null);
+  const usageRecordedRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const authSessionSeqRef = useRef(0);
+  const uiLangRef = useRef(uiLang);
+
+  useEffect(() => {
+    uiLangRef.current = uiLang;
+  }, [uiLang]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToast((curr) => (curr === msg ? null : curr));
+      toastTimerRef.current = null;
+    }, 3600);
+  }, []);
+
+  const isAuthenticated = Boolean(firebaseUser || userProfile);
+
+  const isAdmin = Boolean(
+    userProfile?.role === 'admin' ||
+      (firebaseUser?.emailVerified &&
+        (firebaseUser.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()),
+  );
+
+  const buildFallbackProfile = useCallback((user: User): UserProfileRecord => {
+    const isBootstrapAdmin =
+      Boolean(user.emailVerified) &&
+      (user.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+    const now = Date.now();
+    return {
+      uid: user.uid,
+      email: String(user.email || ''),
+      displayName: String(user.displayName || user.email?.split('@')[0] || 'DubSync'),
+      photoURL: String(user.photoURL || ''),
+      role: isBootstrapAdmin ? 'admin' : 'user',
+      plan: isBootstrapAdmin ? 'agency' : 'free',
+      storagePreference: 'local',
+      monthlyRendersCount: 0,
+      monthlyMinutesUsed: 0,
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+  }, []);
+
+  const clearSignedInWorkspaceState = useCallback(() => {
+    setUserProfile(null);
+    setCloudProjects([]);
+    setCloudChannels([]);
+    setPlanRequests([]);
+    setAdminUsers([]);
+    setCloudLoading(false);
+    setStorageMode((prev) => {
+      const next = prev === 'cloud' ? 'local' : prev;
+      saveLocalStorageMode(next);
+      return next;
+    });
+    setActiveView((prev) => (prev === 'admin' ? 'studio' : prev));
+  }, []);
+
+  const refreshCloudWorkspace = useCallback(
+    async (profile: UserProfileRecord, adminFlag: boolean, sessionSeq?: number) => {
+      setCloudLoading(true);
+      try {
+        const [projs, chs, reqs, cfg] = await Promise.all([
+          loadCloudProjects(profile.uid),
+          loadCloudChannels(profile.uid),
+          loadPlanRequests(profile.uid, adminFlag),
+          loadPlatformConfig().catch(() => DEFAULT_PLATFORM_CONFIG),
+        ]);
+        if (sessionSeq !== undefined && authSessionSeqRef.current !== sessionSeq) return;
+        setCloudProjects(projs);
+        setCloudChannels(chs);
+        setPlanRequests(reqs);
+        setPlatformConfig(cfg);
+        if (adminFlag) {
+          const users = await adminLoadAllUsers();
+          if (sessionSeq !== undefined && authSessionSeqRef.current !== sessionSeq) return;
+          setAdminUsers(users);
+        } else {
+          setAdminUsers([]);
+        }
+      } catch (err) {
+        console.error('Cloud workspace sync warning:', err);
+      } finally {
+        if (sessionSeq === undefined || authSessionSeqRef.current === sessionSeq) {
+          setCloudLoading(false);
+        }
+      }
+    },
+    [],
+  );
+
+  // Handle top-level mobile browser redirect sign-in result
+  useEffect(() => {
+    if (isInsideIframe()) return;
+    getRedirectResult(auth)
+      .then((res) => {
+        if (res?.user) {
+          setAuthAlert(null);
+          showToast(getUiText(uiLangRef.current).header.authSignedInToast);
+        }
+      })
+      .catch((err) => {
+        const info = describeFirebaseAuthError(err, uiLangRef.current, false);
+        if (!info.isBenign && info.message) {
+          setAuthAlert({ message: info.message, showOpenNewTab: false });
+        }
+      });
+  }, [showToast]);
+
+  // Auth Readiness Gate (sequence-guarded against stale async responses)
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      const seq = ++authSessionSeqRef.current;
+      setFirebaseUser(user);
+      if (user) {
+        setAuthAlert(null);
+        // Immediately reflect the new user identity and clear any prior user's cloud lists
+        const fallback = buildFallbackProfile(user);
+        setUserProfile((prev) => (prev && prev.uid === user.uid ? prev : fallback));
+        setCloudProjects([]);
+        setCloudChannels([]);
+        setPlanRequests([]);
+        setAdminUsers([]);
+        setAuthReady(true);
+
+        try {
+          const profile = await ensureUserProfile(user);
+          if (authSessionSeqRef.current !== seq) return;
+          setUserProfile(profile);
+          const nextMode: StorageMode = profile.storagePreference || 'cloud';
+          setStorageMode(nextMode);
+          saveLocalStorageMode(nextMode);
+          const adminFlag =
+            profile.role === 'admin' ||
+            (Boolean(user.emailVerified) &&
+              (user.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase());
+          if (!adminFlag) {
+            setActiveView((prev) => (prev === 'admin' ? 'studio' : prev));
+          }
+          await refreshCloudWorkspace(profile, adminFlag, seq);
+        } catch (err) {
+          if (authSessionSeqRef.current !== seq) return;
+          console.error('Profile init failed:', err);
+          setUserProfile(fallback);
+          setStorageMode('local');
+          saveLocalStorageMode('local');
+          showToast(getUiText(uiLangRef.current).header.profileSyncWarning);
+        }
+      } else {
+        clearSignedInWorkspaceState();
+        setAuthReady(true);
+      }
+    });
+    return () => unsubscribe();
+  }, [buildFallbackProfile, clearSignedInWorkspaceState, refreshCloudWorkspace, showToast]);
+
+  // Load runtime capabilities (/api/health)
+  const refreshHealth = useCallback(() => {
+    return safeFetchJson<HealthResponse>('/api/health')
+      .then((data) => {
+        setHealth(data);
+        return true;
+      })
+      .catch(() => false);
+  }, []);
+
+  useEffect(() => {
+    void refreshHealth();
+  }, [refreshHealth]);
+
+  // Subscribe to preview gateway Cookie-check detection across all API calls
+  useEffect(() => {
+    return subscribeSessionBlocked((blocked) => {
+      setSessionBlockedUi(blocked);
+    });
+  }, []);
+
+  // Silently re-verify session when returning to the tab/frame while banner is shown
+  useEffect(() => {
+    if (!sessionBlocked) return;
+    let checking = false;
+    const handleFocusRestore = async () => {
+      if (checking || document.visibilityState === 'hidden') return;
+      checking = true;
+      try {
+        const ok = await verifyPreviewSession();
+        if (ok) {
+          setSubmitError(null);
+          void refreshHealth();
+          showToast(getUiText(uiLang).sessionBanner.restoredToast);
+        }
+      } finally {
+        checking = false;
+      }
+    };
+    const onFocus = () => {
+      void handleFocusRestore();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void handleFocusRestore();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [sessionBlocked, uiLang, refreshHealth, showToast]);
+
+  const runGoogleSignIn = async (mode: 'signin' | 'switch') => {
+    if (authBusy) return;
+    setAuthAlert(null);
+    setAuthBusy(mode === 'switch' ? 'switching' : 'signing_in');
+    setMobileMenuOpen(false);
+
+    const prevUid = auth.currentUser?.uid || null;
+    const provider = createGoogleAccountPickerProvider();
+
+    try {
+      // Call signInWithPopup directly inside the user click gesture (never after await signOut)
+      // so mobile Chrome / Safari do not block the popup window.
+      const cred = await signInWithPopup(auth, provider);
+      const switched = mode === 'switch' || Boolean(prevUid && cred.user.uid !== prevUid);
+      const label = cred.user.email || cred.user.displayName || '';
+      const baseToast = switched ? t.header.authSwitchedToast : t.header.authSignedInToast;
+      showToast(label ? `${baseToast} (${label})` : baseToast);
+    } catch (err) {
+      const info = describeFirebaseAuthError(err, uiLang);
+      if (info.shouldTryRedirect) {
+        showToast(info.message);
+        try {
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch (redirErr) {
+          const redirInfo = describeFirebaseAuthError(redirErr, uiLang);
+          if (!redirInfo.isBenign && redirInfo.message) {
+            setAuthAlert({
+              message: redirInfo.message,
+              showOpenNewTab: redirInfo.shouldSuggestFullTab,
+            });
+          }
+        }
+      } else if ((!info.isBenign || info.shouldSuggestFullTab) && info.message) {
+        setAuthAlert({
+          message: info.message,
+          showOpenNewTab: info.shouldSuggestFullTab,
+        });
+      }
+    } finally {
+      setAuthBusy(null);
+    }
+  };
+
+  const handleSignIn = async () => {
+    await runGoogleSignIn('signin');
+  };
+
+  const handleSwitchAccount = async () => {
+    await runGoogleSignIn('switch');
+  };
+
+  const handleSignOut = async () => {
+    if (authBusy) return;
+    authSessionSeqRef.current += 1;
+    setAuthAlert(null);
+    setAuthBusy('signing_out');
+    setMobileMenuOpen(false);
+    // Optimistically clear UI immediately so the user gets instant visual response on mobile
+    setFirebaseUser(null);
+    clearSignedInWorkspaceState();
+    try {
+      await signOut(auth);
+      showToast(t.header.authSignedOutToast);
+    } catch (err) {
+      const info = describeFirebaseAuthError(err, uiLang);
+      setAuthAlert({
+        message: info.message || formatUserFacingError(err, uiLang),
+        showOpenNewTab: info.shouldSuggestFullTab,
+      });
+    } finally {
+      setAuthBusy(null);
+    }
+  };
+
+  const handleChangeStorageMode = async (nextMode: StorageMode) => {
+    if (nextMode === 'cloud' && !userProfile) {
+      showToast('ღრუბლოვანი შენახვისთვის გაიარეთ Google ავტორიზაცია.');
+      return;
+    }
+    setStorageMode(nextMode);
+    saveLocalStorageMode(nextMode);
+    if (userProfile) {
+      try {
+        await updateUserStoragePreference(userProfile.uid, nextMode);
+      } catch {
+        // non-blocking preference sync
+      }
+    }
+    const modeLabel =
+      nextMode === 'cloud'
+        ? 'ღრუბლოვანი (Firebase)'
+        : nextMode === 'local'
+          ? 'ლოკალური ბრაუზერი'
+          : 'მხოლოდ სესია (შენახვის გარეშე)';
+    showToast(`შენახვის რეჟიმი შეიცვალა: ${modeLabel}`);
+  };
+
+  const toggleSection = (key: keyof typeof openSections) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleToggleTheme = () => {
+    const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    showToast(next === 'light' ? t.dubbing.themeDayToast : t.dubbing.themeNightToast);
+  };
+
+  const handleChangeTargetLang = (nextLang: TargetLanguageCode) => {
+    setTargetLang(nextLang);
+    setSpeakerChannels((prev) => remapChannelsToTargetLanguage(prev, nextLang));
+    const langSpec = getTargetLanguageSpec(nextLang);
+    setSettings((prev) =>
+      prev.ttsEngine === 'edge' ? { ...prev, voice: langSpec.maleEdgeVoice } : prev,
+    );
+    showToast(`${t.header.dubbingLanguage}: ${langSpec.nativeName}`);
+  };
+
+  const handleStartNewProject = () => {
+    if (activeView === 'audio_studio') {
+      setAudioResetKey((k) => k + 1);
+      setAudioDraft(null);
+      showToast(t.dubbing.newProjectToastAudio);
+      return;
+    }
+    setActiveProjectId(null);
+    setActiveProjectTitle('');
+    setActiveSourceUrl('');
+    setJobId(null);
+    setJob(null);
+    setSegments([]);
+    setSubmitError(null);
+    syncedJobIdRef.current = null;
+    autoRenderTriggeredRef.current = null;
+    setSpeakerChannels(remapChannelsToTargetLanguage(DEFAULT_SPEAKER_CHANNELS.slice(0, 2), targetLang));
+    setOpenSections({ source: true, editor: true, tts: true, result: true });
+    setActiveView('studio');
+    showToast(t.dubbing.newProjectToastVideo);
+  };
+
+  const triggerRender = useCallback(
+    async (
+      targetJobId: string,
+      targetSegments: Segment[],
+      targetSettings: TtsMixSettings,
+      targetChannels: SpeakerChannel[],
+    ) => {
+      setSubmitError(null);
+      try {
+        await safeFetchJson<{ ok: boolean; jobId: string; status: string }>('/api/render', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...elevenLabs.getAuthHeaders(),
+          },
+          body: JSON.stringify({
+            jobId: targetJobId,
+            segments: targetSegments,
+            ttsEngine: targetSettings.ttsEngine,
+            voice: targetSettings.voice,
+            rate: targetSettings.rate,
+            pitch: targetSettings.pitch,
+            elevenLabs: targetChannels[0]?.elevenLabs,
+            speakerChannels: targetChannels,
+            mixMode: targetSettings.mixMode,
+            musicVolume: targetSettings.musicVolume,
+            vocalSuppression: targetSettings.vocalSuppression,
+            maxAtempo: targetSettings.maxAtempo,
+            minGap: targetSettings.minGap,
+            aiFitDuration: targetSettings.aiFitDuration,
+            aiFitMeasureMode: targetSettings.aiFitMeasureMode,
+            strictSync: targetSettings.strictSync,
+            embedSubtitles: targetSettings.embedSubtitles,
+            targetLang,
+          }),
+        });
+
+        setJob((prev) =>
+          prev ? { ...prev, status: 'rendering', progress: 5, error: undefined } : prev,
+        );
+      } catch (err) {
+        setSubmitError(err instanceof Error ? err.message : 'გახმოვანების დაწყების შეცდომა.');
+      }
+    },
+    [targetLang, elevenLabs.getAuthHeaders],
+  );
+
+  // Poll active job status every 1.2s while queued / processing / rendering
+  useEffect(() => {
+    if (!jobId) return;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const poll = async () => {
+      try {
+        const data = await safeFetchJson<JobStatusResponse>(`/api/status/${jobId}`);
+        if (cancelled) return;
+
+        setJob(data);
+
+        if (
+          data.segments.length > 0 &&
+          syncedJobIdRef.current !== data.jobId &&
+          (data.status === 'ready_for_render' || data.status === 'completed')
+        ) {
+          syncedJobIdRef.current = data.jobId;
+          setSegments(data.segments);
+          setOpenSections((prev) => ({ ...prev, editor: true, tts: true }));
+
+          // Auto-populate up to 6 character channels with detected voiceProfile specs
+          const channelProfileMap = new Map<string, Segment>();
+          for (const seg of data.segments) {
+            if (seg.channelId && !channelProfileMap.has(seg.channelId)) {
+              channelProfileMap.set(seg.channelId, seg);
+            }
+          }
+          if (channelProfileMap.size > 0) {
+            setSpeakerChannels((prev) => {
+              const byId = new Map(prev.map((c) => [c.id, { ...c }]));
+              for (const [chId, sampleSeg] of channelProfileMap.entries()) {
+                const baseDef = DEFAULT_SPEAKER_CHANNELS.find((d) => d.id === chId);
+                const spec = sampleSeg.voiceProfile
+                  ? getVoiceProfileSpec(sampleSeg.voiceProfile)
+                  : null;
+                const existing = byId.get(chId);
+                if (!existing && baseDef) {
+                  byId.set(chId, {
+                    ...baseDef,
+                    name: sampleSeg.speaker || spec?.label || baseDef.name,
+                    voiceProfile: spec?.id || baseDef.voiceProfile,
+                    voice: getVoiceForProfileAndLanguage(
+                      spec?.id || baseDef.voiceProfile,
+                      targetLang,
+                    ),
+                    rate: spec?.defaultRate ?? baseDef.rate,
+                    pitch: spec?.defaultPitch ?? baseDef.pitch,
+                  });
+                } else if (existing && spec && existing.voiceProfile !== spec.id) {
+                  byId.set(chId, {
+                    ...existing,
+                    name: sampleSeg.speaker || spec.label,
+                    voiceProfile: spec.id,
+                    voice: getVoiceForProfileAndLanguage(spec.id, targetLang),
+                    rate: spec.defaultRate,
+                    pitch: spec.defaultPitch,
+                  });
+                }
+              }
+              return Array.from(byId.values())
+                .sort((a, b) => a.id.localeCompare(b.id))
+                .slice(0, MAX_SPEAKER_CHANNELS);
+            });
+          }
+
+          if (
+            autoRenderAfterPrepare &&
+            data.status === 'ready_for_render' &&
+            autoRenderTriggeredRef.current !== data.jobId
+          ) {
+            autoRenderTriggeredRef.current = data.jobId;
+            void triggerRender(data.jobId, data.segments, settings, speakerChannels);
+          }
+        }
+
+        if (
+          data.status === 'completed' &&
+          data.renderCompletedAt &&
+          completedOpenedRef.current !== data.renderCompletedAt
+        ) {
+          completedOpenedRef.current = data.renderCompletedAt;
+          setOpenSections((prev) => ({ ...prev, result: true }));
+          if (Array.isArray(data.segments) && data.segments.length > 0) {
+            setSegments(data.segments);
+          }
+
+          if (speakerChannels.some((c) => c.ttsEngine === 'elevenlabs') && elevenLabs.connected) {
+            void elevenLabs.connect();
+          }
+
+          if (userProfile && usageRecordedRef.current !== data.renderCompletedAt) {
+            usageRecordedRef.current = data.renderCompletedAt;
+            void recordUserRenderUsage(userProfile, data.duration)
+              .then((updated) => {
+                setUserProfile((prev) => (prev ? { ...prev, ...updated } : prev));
+              })
+              .catch(() => {});
+          }
+        }
+
+        if (
+          data.status === 'queued' ||
+          data.status === 'processing' ||
+          data.status === 'rendering'
+        ) {
+          timer = setTimeout(poll, 1200);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        if (isHttpStatus(err, 404)) {
+          setJobId(null);
+          setJob(null);
+          setSubmitError(
+            uiLang === 'en'
+              ? 'The active job session expired or the server restarted. Please prepare the video again.'
+              : uiLang === 'ru'
+                ? 'Сессия задачи истекла или сервер перезапустился. Подготовьте видео заново.'
+                : 'მიმდინარე დავალების სესია ამოიწურა ან სერვერი გადაიტვირთა. გთხოვთ თავიდან მოამზადოთ ვიდეო.',
+          );
+          return;
+        }
+        if (isSessionCheckError(err)) {
+          timer = setTimeout(poll, 4500);
+          return;
+        }
+        timer = setTimeout(poll, 2500);
+      }
+    };
+
+    void poll();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [jobId, job?.status, autoRenderAfterPrepare, settings, speakerChannels, triggerRender, userProfile]);
+
+  const handleSubmitPrepare = async (payload: {
+    mode: PrepareMode;
+    url: string;
+    videoFile: File | null;
+    cookiesFile: File | null;
+    segmentsJson: string;
+    sourceLang: string;
+    targetLang: TargetLanguageCode;
+    model: string;
+  }) => {
+    lastPreparePayloadRef.current = payload;
+    setIsSubmitting(true);
+    setSubmitError(null);
+    syncedJobIdRef.current = null;
+    autoRenderTriggeredRef.current = null;
+
+    if (payload.url) {
+      setActiveSourceUrl(payload.url);
+    }
+    if (payload.videoFile) {
+      setActiveProjectTitle(payload.videoFile.name.replace(/\.[^.]+$/, ''));
+    }
+
+    try {
+      const formData = new FormData();
+      formData.append('mode', payload.mode);
+      if (payload.url) formData.append('url', payload.url);
+      if (payload.videoFile) formData.append('video', payload.videoFile);
+      if (payload.cookiesFile) formData.append('cookies', payload.cookiesFile);
+      if (payload.segmentsJson) formData.append('segmentsJson', payload.segmentsJson);
+      formData.append('sourceLang', payload.sourceLang);
+      formData.append('targetLang', payload.targetLang);
+      formData.append('model', payload.model);
+
+      const data = await safeFetchJson<{ jobId?: string }>('/api/prepare', {
+        method: 'POST',
+        body: formData,
+      });
+
+      if (!data.jobId) {
+        throw new Error('ვიდეოს მომზადება ვერ მოხერხდა (არასრული პასუხი სერვერიდან).');
+      }
+
+      lastPreparePayloadRef.current = null;
+      setHasPendingPrepareRetry(false);
+      setSegments([]);
+      setJob(null);
+      setJobId(data.jobId);
+    } catch (err) {
+      if (isSessionCheckError(err)) {
+        setHasPendingPrepareRetry(true);
+      } else {
+        setHasPendingPrepareRetry(false);
+      }
+      setSubmitError(err instanceof Error ? err.message : 'სერვერთან დაკავშირების შეცდომა.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleVerifyAndRetrySession = async () => {
+    setVerifyingSession(true);
+    try {
+      const ok = await verifyPreviewSession();
+      if (!ok) {
+        showToast(t.sessionBanner.stillBlockedToast);
+        return;
+      }
+
+      setSubmitError(null);
+      void refreshHealth();
+
+      const pendingPayload = lastPreparePayloadRef.current;
+      if (pendingPayload && hasPendingPrepareRetry) {
+        showToast(t.sessionBanner.restoredRetryingToast);
+        setHasPendingPrepareRetry(false);
+        void handleSubmitPrepare(pendingPayload);
+      } else {
+        showToast(t.sessionBanner.restoredToast);
+      }
+    } finally {
+      setVerifyingSession(false);
+    }
+  };
+
+  const handleUploadBgAudio = async (file: File) => {
+    if (!jobId) return;
+    setSubmitError(null);
+    try {
+      const fd = new FormData();
+      fd.append('bgAudio', file);
+      const data = await safeFetchJson<{ customBgName?: string }>(`/api/upload-bg/${jobId}`, {
+        method: 'POST',
+        body: fd,
+      });
+      setJob((prev) =>
+        prev
+          ? {
+              ...prev,
+              hasCustomBg: true,
+              customBgName: data.customBgName || file.name,
+            }
+          : prev,
+      );
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'ინსტრუმენტალის ატვირთვის შეცდომა.');
+    }
+  };
+
+  // Save Current Studio or Audio Studio Project (Cloud OR Local based on storageMode)
+  const handleSaveCurrentProject = async () => {
+    if (storageMode === 'session') {
+      showToast('სესიურ რეჟიმში პროექტები არ ინახება. გადართეთ ღრუბელზე ან ლოკალურზე.');
+      return;
+    }
+
+    const isAudioStudio = activeView === 'audio_studio';
+    const targetSegments = isAudioStudio ? audioDraft?.segments || [] : segments;
+    const targetChannels = isAudioStudio
+      ? audioDraft?.speakerChannels || DEFAULT_SPEAKER_CHANNELS.slice(0, 4)
+      : speakerChannels;
+
+    if (targetSegments.length === 0) return;
+
+    setSavingProject(true);
+    const projId = (!isAudioStudio && activeProjectId) || generateSafeId('proj');
+    const title = isAudioStudio
+      ? (audioDraft?.title || '').trim() || `JSON აუდიო #${new Date().toLocaleDateString('ka-GE')}`
+      : activeProjectTitle ||
+        job?.sourceName?.replace(/^https?:\/\//, '').slice(0, 60) ||
+        `დუბლირება #${new Date().toLocaleDateString('ka-GE')}`;
+    const sourceUrl = isAudioStudio ? '' : activeSourceUrl;
+    const sourceName = isAudioStudio ? 'JSON → აუდიო' : job?.sourceName || title;
+    const duration = isAudioStudio ? audioDraft?.duration || 0 : job?.duration || 0;
+    const status: 'draft' | 'ready' | 'completed' = isAudioStudio
+      ? audioDraft?.completed
+        ? 'completed'
+        : 'ready'
+      : job?.status === 'completed'
+        ? 'completed'
+        : job?.hasSource
+          ? 'ready'
+          : 'draft';
+
+    try {
+      if (storageMode === 'cloud' && userProfile) {
+        const saved = await saveCloudProject(userProfile.uid, {
+          id: projId,
+          title,
+          sourceUrl,
+          sourceName,
+          duration,
+          status,
+          segments: targetSegments,
+          speakerChannels: targetChannels,
+          mixMode: settings.mixMode,
+          musicVolume: settings.musicVolume,
+          vocalSuppression: settings.vocalSuppression,
+          maxAtempo: settings.maxAtempo,
+          embedSubtitles: settings.embedSubtitles,
+          segmentCount: targetSegments.length,
+        });
+        if (!isAudioStudio) setActiveProjectId(saved.id);
+        setCloudProjects((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
+        showToast('პროექტი შენახულია ღრუბელში (Firestore).');
+      } else {
+        const now = Date.now();
+        const record: SavedProjectRecord = {
+          id: projId,
+          ownerId: 'local',
+          title,
+          sourceUrl,
+          sourceName,
+          duration,
+          status,
+          segments: targetSegments,
+          speakerChannels: targetChannels,
+          mixMode: settings.mixMode,
+          musicVolume: settings.musicVolume,
+          vocalSuppression: settings.vocalSuppression,
+          maxAtempo: settings.maxAtempo,
+          embedSubtitles: settings.embedSubtitles,
+          segmentCount: targetSegments.length,
+          storageOrigin: 'local',
+          createdAtMs: now,
+          updatedAtMs: now,
+        };
+        const nextLocal = saveLocalProject(record);
+        if (!isAudioStudio) setActiveProjectId(record.id);
+        setLocalProjects(nextLocal);
+        showToast('პროექტი შენახულია ლოკალურად ბრაუზერში.');
+      }
+    } catch (err) {
+      setSubmitError(formatUserFacingError(err, uiLang));
+    } finally {
+      setSavingProject(false);
+    }
+  };
+
+  const handleOpenSavedProject = (project: SavedProjectRecord) => {
+    const serializedJson = JSON.stringify(
+      {
+        title: project.title,
+        duration: project.duration,
+        segments: project.segments,
+      },
+      null,
+      2,
+    );
+
+    // If saved from Audio Studio (no video source), open directly in JSON Audio Studio
+    if (!project.sourceUrl && project.sourceName === 'JSON → აუდიო') {
+      setAudioExternalPrefill({
+        key: Date.now(),
+        json: serializedJson,
+      });
+      setActiveView('audio_studio');
+      showToast(`აუდიო პროექტი „${project.title}“ ჩაიტვირთა აუდიო სტუდიაში.`);
+      return;
+    }
+
+    setActiveProjectId(project.id);
+    setActiveProjectTitle(project.title);
+    setActiveSourceUrl(project.sourceUrl);
+    setSegments(project.segments);
+    setSpeakerChannels(
+      project.speakerChannels.length > 0
+        ? project.speakerChannels.slice(0, MAX_SPEAKER_CHANNELS)
+        : DEFAULT_SPEAKER_CHANNELS.slice(0, 2),
+    );
+    const ch1 = project.speakerChannels[0];
+    setSettings((prev) => ({
+      ...prev,
+      ttsEngine: ch1?.ttsEngine || prev.ttsEngine,
+      voice: ch1?.voice || prev.voice,
+      rate: ch1?.rate ?? prev.rate,
+      pitch: ch1?.pitch ?? prev.pitch,
+      mixMode: project.mixMode,
+      musicVolume: project.musicVolume,
+      vocalSuppression: project.vocalSuppression,
+      maxAtempo: Math.max(1.0, Math.min(1.8, project.maxAtempo || 1.45)),
+      strictSync: true,
+      embedSubtitles: project.embedSubtitles,
+    }));
+    setExternalPrefill({
+      key: Date.now(),
+      url: project.sourceUrl || '',
+      json: serializedJson,
+    });
+    setOpenSections((prev) => ({ ...prev, source: true }));
+    setActiveView('studio');
+    showToast(`პროექტი „${project.title}“ ჩაიტვირთა ვიდეო სტუდიაში.`);
+  };
+
+  const handleOpenAudioStudioFromSource = (currentJson: string) => {
+    if (currentJson.trim()) {
+      setAudioExternalPrefill({
+        key: Date.now(),
+        json: currentJson,
+      });
+    }
+    setActiveView('audio_studio');
+  };
+
+  const handleDeleteSavedProject = async (project: SavedProjectRecord) => {
+    if (project.storageOrigin === 'cloud' && userProfile) {
+      await deleteCloudProject(userProfile.uid, project.id);
+      setCloudProjects((prev) => prev.filter((p) => p.id !== project.id));
+    } else {
+      setLocalProjects(deleteLocalProject(project.id));
+    }
+    if (activeProjectId === project.id) setActiveProjectId(null);
+    showToast('პროექტი წაიშალა.');
+  };
+
+  const handleSaveChannel = async (payload: {
+    title: string;
+    url: string;
+    platform: 'youtube' | 'tiktok' | 'instagram' | 'other';
+    videoCount: number;
+  }) => {
+    if (storageMode === 'cloud' && userProfile) {
+      const saved = await saveCloudChannel(userProfile.uid, payload);
+      setCloudChannels((prev) => [saved, ...prev.filter((c) => c.id !== saved.id)]);
+      showToast('არხი შენახულია ღრუბელში.');
+    } else if (storageMode === 'local') {
+      const now = Date.now();
+      const rec: SavedChannelRecord = {
+        id: generateSafeId('ch'),
+        ownerId: 'local',
+        ...payload,
+        storageOrigin: 'local',
+        createdAtMs: now,
+        updatedAtMs: now,
+      };
+      setLocalChannels(saveLocalChannel(rec));
+      showToast('არხი შენახულია ლოკალურად.');
+    }
+  };
+
+  const handleDeleteChannel = async (channelId: string) => {
+    const cloudMatch = cloudChannels.find((c) => c.id === channelId);
+    if (cloudMatch && userProfile) {
+      await deleteCloudChannel(userProfile.uid, channelId);
+      setCloudChannels((prev) => prev.filter((c) => c.id !== channelId));
+    } else {
+      setLocalChannels(deleteLocalChannel(channelId));
+    }
+    showToast('არხი წაიშალა.');
+  };
+
+  const handleOpenVideoFromChannel = (videoUrl: string, videoTitle: string) => {
+    setActiveSourceUrl(videoUrl);
+    setActiveProjectTitle(videoTitle);
+    setActiveProjectId(null);
+    setExternalPrefill({
+      key: Date.now(),
+      url: videoUrl,
+    });
+    setOpenSections((prev) => ({ ...prev, source: true }));
+    setActiveView('studio');
+    showToast(`ვიდეო „${videoTitle.slice(0, 42)}“ გაიხსნა სტუდიაში.`);
+  };
+
+  const handleSubmitPlanRequest = async (requestedPlan: 'pro' | 'agency', note: string) => {
+    if (!userProfile) return;
+    const created = await createPlanUpgradeRequest(userProfile, requestedPlan, note);
+    setPlanRequests((prev) => [created, ...prev]);
+  };
+
+  const handleAdminUpdateUser = async (
+    targetUid: string,
+    patch: {
+      role?: UserRole;
+      plan?: UserPlan;
+      monthlyRendersCount?: number;
+      monthlyMinutesUsed?: number;
+    },
+  ) => {
+    const targetRecord = adminUsers.find((u) => u.uid === targetUid);
+    await adminUpdateUserAccount(targetUid, {
+      ...patch,
+      email: targetRecord?.email,
+    });
+    setAdminUsers((prev) => prev.map((u) => (u.uid === targetUid ? { ...u, ...patch } : u)));
+    if (userProfile && targetUid === userProfile.uid) {
+      setUserProfile((prev) => (prev ? { ...prev, ...patch } : prev));
+    }
+  };
+
+  const handleAdminResolveRequest = async (
+    req: PlanUpgradeRequestRecord,
+    decision: 'approved' | 'rejected',
+  ) => {
+    await adminResolvePlanRequest(req, decision);
+    setPlanRequests((prev) =>
+      prev.map((r) => (r.id === req.id ? { ...r, status: decision } : r)),
+    );
+    if (decision === 'approved') {
+      setAdminUsers((prev) =>
+        prev.map((u) => (u.uid === req.userId ? { ...u, plan: req.requestedPlan } : u)),
+      );
+      if (userProfile && req.userId === userProfile.uid) {
+        setUserProfile((prev) => (prev ? { ...prev, plan: req.requestedPlan } : prev));
+      }
+    }
+  };
+
+  const handleAdminSaveConfig = async (cfg: Omit<PlatformConfigRecord, 'updatedAtMs'>) => {
+    const updated = await adminSavePlatformConfig(cfg);
+    setPlatformConfig(updated);
+  };
+
+  // Combine cloud + local projects/channels cleanly
+  const allProjects = [
+    ...cloudProjects,
+    ...localProjects.filter((lp) => !cloudProjects.some((cp) => cp.id === lp.id)),
+  ].sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+
+  const allChannels = [
+    ...cloudChannels,
+    ...localChannels.filter((lc) => !cloudChannels.some((cc) => cc.url === lc.url)),
+  ].sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+
+  const pendingRequestCount = planRequests.filter((r) => r.status === 'pending').length;
+
+  const showEditorAndMix = Boolean(
+    job &&
+      job.hasSource &&
+      (job.status === 'ready_for_render' ||
+        job.status === 'rendering' ||
+        job.status === 'completed' ||
+        (job.status === 'error' && segments.length > 0)),
+  );
+
+  const showResult = Boolean(job && job.status === 'completed' && job.hasMp4);
+
+  const availableSectionKeys: Array<keyof typeof openSections> = [
+    'source',
+    ...(showEditorAndMix ? (['editor', 'tts'] as const) : []),
+    ...(showResult ? (['result'] as const) : []),
+  ];
+  const allExpanded = availableSectionKeys.every((k) => openSections[k]);
+
+  const handleToggleAll = () => {
+    const nextVal = !allExpanded;
+    setOpenSections({
+      source: nextVal,
+      editor: nextVal,
+      tts: nextVal,
+      result: nextVal,
+    });
+  };
+
+  const activeVideoProgress: ActiveProgressInfo | null =
+    job && (job.status === 'queued' || job.status === 'processing' || job.status === 'rendering')
+      ? { studio: 'studio', status: job.status, progress: job.progress }
+      : null;
+  const activeProgress: ActiveProgressInfo | null = activeVideoProgress || audioProgress;
+
+  const sectionTabs: Array<{
+    key: keyof typeof openSections;
+    step: string;
+    label: string;
+    enabled: boolean;
+    done: boolean;
+  }> = [
+    { key: 'source', step: '01', label: t.studioTabs.source, enabled: true, done: showEditorAndMix },
+    {
+      key: 'editor',
+      step: '02',
+      label: segments.length > 0 ? `${t.studioTabs.editor} (${segments.length})` : t.studioTabs.editor,
+      enabled: showEditorAndMix,
+      done: showResult,
+    },
+    {
+      key: 'tts',
+      step: '03',
+      label: `${t.studioTabs.mixer} (${speakerChannels.length})`,
+      enabled: showEditorAndMix,
+      done: showResult,
+    },
+    { key: 'result', step: '04', label: t.studioTabs.export, enabled: showResult, done: showResult },
+  ];
+
+  return (
+    <div className="flex min-h-screen bg-[#f5f3ee] dark:bg-[#07090e] text-slate-900 dark:text-slate-100 transition-colors">
+      {/* Collapsible VIP Sidebar Navigation */}
+      <SidebarNav
+        activeView={activeView}
+        onSelectView={setActiveView}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        uiLang={uiLang}
+        userProfile={userProfile}
+        isAuthenticated={isAuthenticated}
+        authEmail={userProfile?.email || firebaseUser?.email || ''}
+        authBusy={authBusy}
+        authReady={authReady}
+        isAdmin={isAdmin}
+        storageMode={storageMode}
+        onChangeStorageMode={(m) => void handleChangeStorageMode(m)}
+        projectCount={allProjects.length}
+        savedChannelCount={allChannels.length}
+        pendingRequestCount={isAdmin ? pendingRequestCount : 0}
+        onSignIn={handleSignIn}
+        onSwitchAccount={handleSwitchAccount}
+        onSignOut={handleSignOut}
+      />
+
+      {/* Right Main Viewport — overflow-x-clip keeps sticky VIP Header pinned permanently on scroll */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-x-clip">
+        <Header
+          health={health}
+          activeView={activeView}
+          onSelectView={setActiveView}
+          storageMode={storageMode}
+          onChangeStorageMode={(m) => void handleChangeStorageMode(m)}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          uiLang={uiLang}
+          onChangeUiLang={setUiLang}
+          targetLang={targetLang}
+          onChangeTargetLang={handleChangeTargetLang}
+          canSaveProject={
+            activeView === 'audio_studio'
+              ? Boolean(audioDraft && audioDraft.segments.length > 0)
+              : segments.length > 0
+          }
+          savingProject={savingProject}
+          onSaveProject={handleSaveCurrentProject}
+          onStartNewProject={handleStartNewProject}
+          activeProgress={activeProgress}
+          userProfile={userProfile}
+          isAuthenticated={isAuthenticated}
+          authEmail={userProfile?.email || firebaseUser?.email || ''}
+          authBusy={authBusy}
+          isAdmin={isAdmin}
+          onSignIn={handleSignIn}
+          onSwitchAccount={handleSwitchAccount}
+          onSignOut={handleSignOut}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+        />
+
+        {/* Global Auth Feedback / Mobile Preview Recovery Banner (visible across all views) */}
+        {authAlert && (
+          <div
+            role="alert"
+            className="border-b border-amber-500/35 bg-amber-500/12 dark:bg-amber-500/10 px-4 py-2.5 text-xs text-amber-950 dark:text-amber-100 sm:px-8"
+          >
+            <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span className="leading-relaxed">{authAlert.message}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={Boolean(authBusy)}
+                  onClick={() => void handleSwitchAccount()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-600/35 dark:border-amber-400/35 bg-white/80 dark:bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-semibold text-amber-950 dark:text-amber-100 hover:bg-amber-500/20 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>{t.header.retrySignIn}</span>
+                </button>
+                {authAlert.showOpenNewTab && (
+                  <a
+                    href={typeof window !== 'undefined' ? window.location.href : '#'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-b from-[#e4be6a] to-[#c79739] px-2.5 py-1.5 text-[11px] font-semibold text-[#0b0e15] hover:brightness-105 transition-all"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>{t.header.openInNewTab}</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAuthAlert(null)}
+                  aria-label={t.common.clear}
+                  className="rounded-lg p-1 text-amber-800/70 dark:text-amber-200/70 hover:text-amber-950 dark:hover:text-white cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Admin-Managed Global Announcement Banner */}
+        {platformConfig.announcementActive && platformConfig.announcement.trim() && (
+          <div className="border-b border-[#b0822a]/25 dark:border-[#d4a853]/25 bg-[#d4a853]/15 dark:bg-[#d4a853]/10 px-4 py-2 text-xs text-[#7c5310] dark:text-[#f4d794] sm:px-8">
+            <div className="mx-auto flex max-w-[1380px] items-center gap-2">
+              <Megaphone className="h-3.5 w-3.5 shrink-0" />
+              <span>{platformConfig.announcement}</span>
+            </div>
+          </div>
+        )}
+
+        {/* Toast Notification */}
+        {toast && (
+          <div className="fixed bottom-20 right-4 z-50 flex max-w-sm items-center gap-2.5 rounded-xl border border-[#b0822a]/40 dark:border-[#d4a853]/40 bg-white/95 dark:bg-[#0d121d]/95 px-4 py-3 text-xs text-slate-800 dark:text-slate-100 shadow-2xl backdrop-blur-md lg:bottom-4">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#9c6e18] dark:text-[#e8c474]" />
+            <span className="flex-1">{toast}</span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        <main className="mx-auto w-full max-w-[1380px] flex-1 space-y-5 px-4 pt-5 pb-24 sm:space-y-6 sm:px-8 sm:pt-7 lg:pb-8">
+          {sessionBlocked && (
+            <SessionRecoveryBanner
+              uiLang={uiLang}
+              verifying={verifyingSession}
+              hasPendingRetry={hasPendingPrepareRetry}
+              onVerifyAndRetry={handleVerifyAndRetrySession}
+              onDismiss={() => setSessionBlocked(false)}
+            />
+          )}
+
+          {activeView === 'studio' && (
+            <>
+              {/* VIP Studio Section Navigator & Accordion Bar */}
+              <nav
+                aria-label="სტუდიის სექციები"
+                className="studio-panel flex flex-col gap-2.5 rounded-2xl p-2.5 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+                  {sectionTabs.map((tab) => {
+                    const isOpen = openSections[tab.key];
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        disabled={!tab.enabled}
+                        onClick={() => toggleSection(tab.key)}
+                        className={`inline-flex items-center justify-between sm:justify-start gap-2 rounded-xl border px-3 py-2.5 text-xs font-medium transition-all ${
+                          !tab.enabled
+                            ? 'cursor-not-allowed border-slate-900/12 dark:border-white/[0.12] bg-slate-100/90 dark:bg-[#111726]/90 text-slate-600 dark:text-slate-300'
+                            : isOpen
+                              ? 'cursor-pointer border-[#b0822a]/50 dark:border-[#d4a853]/55 bg-gradient-to-b from-[#d4a853]/22 to-[#d4a853]/10 text-[#6e4708] dark:text-[#f8dfa4] shadow-xs'
+                              : 'cursor-pointer border-slate-900/15 dark:border-white/[0.15] bg-white dark:bg-[#131a2a] text-slate-800 dark:text-slate-100 hover:border-[#b0822a]/40 dark:hover:border-[#d4a853]/40 hover:text-slate-950 dark:hover:text-white'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2 min-w-0">
+                          {tab.done ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                          ) : (
+                            <span
+                              className={`inline-flex h-5 min-w-[22px] shrink-0 items-center justify-center rounded-md px-1 font-mono text-[10px] font-semibold ${
+                                !tab.enabled
+                                  ? 'bg-slate-200/90 dark:bg-white/[0.07] text-slate-600 dark:text-slate-300'
+                                  : isOpen
+                                    ? 'bg-[#d4a853]/25 text-[#7c5310] dark:text-[#f8dfa4]'
+                                    : 'bg-slate-200 dark:bg-white/[0.09] text-slate-700 dark:text-slate-200'
+                              }`}
+                            >
+                              {tab.step}
+                            </span>
+                          )}
+                          <span className="truncate">{tab.label}</span>
+                        </span>
+                        {tab.enabled &&
+                          (isOpen ? (
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-85" />
+                          ) : (
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-85" />
+                          ))}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleToggleAll}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/[0.09] bg-white dark:bg-[#080b12] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-slate-900/25 dark:hover:border-white/20 hover:text-slate-950 dark:hover:text-white transition-colors shrink-0 cursor-pointer"
+                >
+                  {allExpanded ? (
+                    <>
+                      <ChevronsDownUp className="h-3.5 w-3.5" />
+                      <span>{t.studioTabs.collapseAll}</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronsUpDown className="h-3.5 w-3.5" />
+                      <span>{t.studioTabs.expandAll}</span>
+                    </>
+                  )}
+                </button>
+              </nav>
+
+              {/* Step 01: Source & Translation */}
+              <StepSourceCard
+                health={health}
+                job={job}
+                isSubmitting={isSubmitting}
+                isOpen={openSections.source}
+                onToggleOpen={() => toggleSection('source')}
+                autoRenderAfterPrepare={autoRenderAfterPrepare}
+                onToggleAutoRender={setAutoRenderAfterPrepare}
+                onSubmitPrepare={handleSubmitPrepare}
+                submitError={submitError}
+                targetLang={targetLang}
+                onChangeTargetLang={handleChangeTargetLang}
+                uiLang={uiLang}
+                externalUrl={externalPrefill.url}
+                externalJson={externalPrefill.json}
+                externalPrefillKey={externalPrefill.key}
+                onOpenAudioStudio={handleOpenAudioStudioFromSource}
+              />
+
+              {/* Step 02: Visual Sync Studio & Multi-Speaker Segment Editor */}
+              {showEditorAndMix && job && (
+                <StepSyncEditor
+                  jobId={job.jobId}
+                  duration={job.duration}
+                  hasSource={job.hasSource}
+                  segments={segments}
+                  speakerChannels={speakerChannels}
+                  health={health}
+                  elevenLabs={elevenLabs}
+                  targetLang={targetLang}
+                  minGap={settings.minGap}
+                  isOpen={openSections.editor}
+                  onToggleOpen={() => toggleSection('editor')}
+                  onChangeSegments={setSegments}
+                  onNotify={showToast}
+                  uiLang={uiLang}
+                />
+              )}
+
+              {/* Step 03: Multi-Speaker TTS Mixer & Mastering */}
+              {showEditorAndMix && job && (
+                <StepTtsMixCard
+                  health={health}
+                  job={job}
+                  segments={segments}
+                  settings={settings}
+                  speakerChannels={speakerChannels}
+                  elevenLabs={elevenLabs}
+                  isOpen={openSections.tts}
+                  onToggleOpen={() => toggleSection('tts')}
+                  onChangeSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+                  onChangeSpeakerChannels={setSpeakerChannels}
+                  onUploadBgAudio={handleUploadBgAudio}
+                  onStartRender={() => triggerRender(job.jobId, segments, settings, speakerChannels)}
+                  isRendering={job.status === 'rendering'}
+                  targetLang={targetLang}
+                  uiLang={uiLang}
+                />
+              )}
+
+              {/* Step 04: Final Dubbed Video, A/B Compare & Downloads */}
+              {showResult && job && (
+                <StepResultCard
+                  job={job}
+                  isOpen={openSections.result}
+                  onToggleOpen={() => toggleSection('result')}
+                  uiLang={uiLang}
+                />
+              )}
+            </>
+          )}
+
+          {activeView === 'audio_studio' && (
+            <JsonAudioStudioView
+              health={health}
+              elevenLabs={elevenLabs}
+              targetLang={targetLang}
+              onChangeTargetLang={handleChangeTargetLang}
+              uiLang={uiLang}
+              resetKey={audioResetKey}
+              externalJson={audioExternalPrefill.json}
+              externalPrefillKey={audioExternalPrefill.key}
+              onProgressChange={setAudioProgress}
+              onSyncDraftForSave={setAudioDraft}
+              onAudioCompleted={(durationSec) => {
+                if (userProfile) {
+                  void recordUserRenderUsage(userProfile, durationSec)
+                    .then((updated) => {
+                      setUserProfile((prev) => (prev ? { ...prev, ...updated } : prev));
+                    })
+                    .catch(() => {});
+                }
+              }}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeView === 'projects' && (
+            <ProjectsArchiveView
+              projects={allProjects}
+              storageMode={storageMode}
+              loading={cloudLoading}
+              uiLang={uiLang}
+              onOpenProject={handleOpenSavedProject}
+              onDeleteProject={handleDeleteSavedProject}
+              onStartNewProject={() => {
+                setActiveProjectId(null);
+                setActiveView('studio');
+              }}
+              onClearLocalStorage={() => {
+                clearAllLocalData();
+                setLocalProjects([]);
+                setLocalChannels([]);
+                showToast(
+                  uiLang === 'en'
+                    ? 'Local browser data cleared.'
+                    : uiLang === 'ru'
+                      ? 'Локальные данные браузера очищены.'
+                      : 'ლოკალური ბრაუზერის მონაცემები გასუფთავდა.',
+                );
+              }}
+            />
+          )}
+
+          {activeView === 'channels' && (
+            <ChannelImporterView
+              savedChannels={allChannels}
+              storageMode={storageMode}
+              uiLang={uiLang}
+              onSaveChannel={handleSaveChannel}
+              onDeleteChannel={handleDeleteChannel}
+              onOpenVideoInStudio={handleOpenVideoFromChannel}
+            />
+          )}
+
+          {activeView === 'billing' && (
+            <BillingView
+              userProfile={userProfile}
+              platformConfig={platformConfig}
+              uiLang={uiLang}
+              planRequests={
+                userProfile
+                  ? planRequests.filter((r) => r.userId === userProfile.uid)
+                  : []
+              }
+              onSignIn={handleSignIn}
+              onSubmitPlanRequest={handleSubmitPlanRequest}
+            />
+          )}
+
+          {activeView === 'admin' && isAdmin && (
+            <AdminConsoleView
+              users={adminUsers}
+              planRequests={planRequests}
+              platformConfig={platformConfig}
+              loading={cloudLoading}
+              uiLang={uiLang}
+              onRefresh={() =>
+                userProfile ? refreshCloudWorkspace(userProfile, true) : Promise.resolve()
+              }
+              onUpdateUser={handleAdminUpdateUser}
+              onResolveRequest={handleAdminResolveRequest}
+              onSavePlatformConfig={handleAdminSaveConfig}
+            />
+          )}
+        </main>
+
+        {/* VIP Mobile Bottom Navigation Bar */}
+        <MobileBottomNav
+          activeView={activeView}
+          mobileMenuOpen={mobileMenuOpen}
+          uiLang={uiLang}
+          projectCount={allProjects.length}
+          pendingRequestCount={isAdmin ? pendingRequestCount : 0}
+          onSelectView={(view) => {
+            setActiveView(view);
+            setMobileMenuOpen(false);
+          }}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+        />
+      </div>
+    </div>
+  );
+}
