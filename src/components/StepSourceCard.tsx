@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   Check,
   ChevronDown,
   ChevronRight,
@@ -190,10 +191,15 @@ export function StepSourceCard({
     });
   };
 
+  const hasVideoSource = Boolean(videoFile) || url.trim().length > 0;
+  const hasValidJson = Boolean(parsedPreview?.ok);
+  const geminiReady = Boolean(health?.geminiConfigured);
+  const isCheckingHealth = health === null;
+
   const canSubmit =
     !isBusy &&
-    (Boolean(videoFile) || url.trim().length > 0) &&
-    (mode === 'ai_auto' ? Boolean(health?.geminiConfigured) : Boolean(parsedPreview?.ok));
+    hasVideoSource &&
+    (mode === 'ai_auto' ? geminiReady : hasValidJson);
 
   return (
     <section id="section-source" className="studio-panel overflow-hidden rounded-2xl">
@@ -374,6 +380,7 @@ export function StepSourceCard({
                   onChange={(e) => {
                     const f = e.target.files?.[0] || null;
                     if (f) setVideoFile(f);
+                    e.target.value = '';
                   }}
                 />
 
@@ -504,7 +511,10 @@ export function StepSourceCard({
                           type="file"
                           accept=".json,.txt"
                           className="hidden"
-                          onChange={(e) => void handleJsonFileUpload(e.target.files?.[0])}
+                          onChange={(e) => {
+                            void handleJsonFileUpload(e.target.files?.[0]);
+                            e.target.value = '';
+                          }}
                         />
                         <button
                           type="button"
@@ -560,38 +570,100 @@ export function StepSourceCard({
                     )}
                   </div>
 
-                  <div className="flex flex-col gap-3.5 border-t border-slate-900/10 dark:border-white/[0.07] pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-                    <label className="inline-flex items-start sm:items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={autoRenderAfterPrepare}
-                        onChange={(e) => onToggleAutoRender(e.target.checked)}
-                        className="mt-0.5 sm:mt-0 h-4 w-4 shrink-0 rounded border-slate-400 dark:border-slate-600 bg-white dark:bg-[#080b12] text-[#d4a853]"
-                      />
-                      <span>{t.source.autoRenderLabel}</span>
-                    </label>
+                  <div className="space-y-3 border-t border-slate-900/10 dark:border-white/[0.07] pt-4">
+                    {/* Live Readiness Checklist */}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-medium ${
+                          hasVideoSource
+                            ? 'border-emerald-600/30 dark:border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                            : 'border-amber-500/35 bg-amber-500/10 text-amber-900 dark:text-amber-200'
+                        }`}
+                      >
+                        {hasVideoSource ? (
+                          <Check className="h-3 w-3 shrink-0" />
+                        ) : (
+                          <AlertCircle className="h-3 w-3 shrink-0" />
+                        )}
+                        <span>{hasVideoSource ? t.source.readyVideo : t.source.missingVideo}</span>
+                      </span>
 
-                    <button
-                      type="button"
-                      disabled={!canSubmit}
-                      onClick={() => void handleSubmit()}
-                      className="btn-vip-gold inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold leading-snug text-center transition-all disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
-                    >
-                      {isBusy ? (
-                        <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-                      ) : (
-                        <Wand2 className="h-4 w-4 shrink-0" />
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-medium ${
+                          hasValidJson
+                            ? 'border-emerald-600/30 dark:border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                            : parsedPreview && !parsedPreview.ok
+                              ? 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                              : 'border-amber-500/35 bg-amber-500/10 text-amber-900 dark:text-amber-200'
+                        }`}
+                      >
+                        {hasValidJson ? (
+                          <Check className="h-3 w-3 shrink-0" />
+                        ) : (
+                          <AlertCircle className="h-3 w-3 shrink-0" />
+                        )}
+                        <span>
+                          {hasValidJson
+                            ? t.source.readyJson
+                            : parsedPreview && !parsedPreview.ok
+                              ? t.source.invalidJson
+                              : t.source.missingJson}
+                        </span>
+                      </span>
+
+                      {hasVideoSource && !hasValidJson && (
+                        <button
+                          type="button"
+                          onClick={() => setSegmentsJson(SAMPLE_SEGMENTS_JSON)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-blue-500/35 bg-blue-500/10 px-2.5 py-1 font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 transition-colors cursor-pointer"
+                        >
+                          <FileJson className="h-3 w-3 shrink-0" />
+                          <span>{t.source.insertSampleQuick}</span>
+                        </button>
                       )}
-                      <span>{t.source.prepareBtn}</span>
-                    </button>
+                    </div>
+
+                    <div className="flex flex-col gap-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                      <label className="inline-flex items-start sm:items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={autoRenderAfterPrepare}
+                          onChange={(e) => onToggleAutoRender(e.target.checked)}
+                          className="mt-0.5 sm:mt-0 h-4 w-4 shrink-0 rounded border-slate-400 dark:border-slate-600 bg-white dark:bg-[#080b12] text-[#d4a853]"
+                        />
+                        <span>{t.source.autoRenderLabel}</span>
+                      </label>
+
+                      <button
+                        type="button"
+                        disabled={!canSubmit}
+                        onClick={() => void handleSubmit()}
+                        className="btn-vip-gold inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold leading-snug text-center transition-all disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                        ) : (
+                          <Wand2 className="h-4 w-4 shrink-0" />
+                        )}
+                        <span>{t.source.prepareBtn}</span>
+                      </button>
+                    </div>
                   </div>
                 </>
               ) : (
                 <div className="flex h-full flex-col justify-between space-y-5">
                   <div className="space-y-4">
-                    {!health?.geminiConfigured && (
-                      <div className="rounded-xl border border-amber-500/35 bg-amber-500/12 dark:bg-amber-500/10 p-3.5 text-sm text-amber-900 dark:text-amber-200">
-                        {t.source.geminiMissing}
+                    {!isCheckingHealth && !geminiReady && (
+                      <div className="space-y-2.5 rounded-xl border border-amber-500/35 bg-amber-500/12 dark:bg-amber-500/10 p-3.5 text-sm text-amber-900 dark:text-amber-200">
+                        <p className="break-words leading-relaxed">{t.source.geminiMissing}</p>
+                        <button
+                          type="button"
+                          onClick={() => setMode('json_direct')}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#b0822a]/40 dark:border-[#d4a853]/40 bg-white/80 dark:bg-[#0d121d] px-3 py-1.5 text-xs font-semibold text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/15 transition-colors cursor-pointer"
+                        >
+                          <FileJson className="h-3.5 w-3.5 shrink-0" />
+                          <span>{t.source.switchToReadyJson}</span>
+                        </button>
                       </div>
                     )}
 
@@ -646,20 +718,74 @@ export function StepSourceCard({
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-end border-t border-slate-900/10 dark:border-white/[0.07] pt-4">
-                    <button
-                      type="button"
-                      disabled={!canSubmit}
-                      onClick={() => void handleSubmit()}
-                      className="btn-vip-gold inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold leading-snug text-center transition-all disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
-                    >
-                      {isBusy ? (
-                        <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-                      ) : (
-                        <Sparkles className="h-4 w-4 shrink-0" />
+                  <div className="space-y-3 border-t border-slate-900/10 dark:border-white/[0.07] pt-4">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-medium ${
+                          hasVideoSource
+                            ? 'border-emerald-600/30 dark:border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                            : 'border-amber-500/35 bg-amber-500/10 text-amber-900 dark:text-amber-200'
+                        }`}
+                      >
+                        {hasVideoSource ? (
+                          <Check className="h-3 w-3 shrink-0" />
+                        ) : (
+                          <AlertCircle className="h-3 w-3 shrink-0" />
+                        )}
+                        <span>{hasVideoSource ? t.source.readyVideo : t.source.missingVideo}</span>
+                      </span>
+
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-medium ${
+                          isCheckingHealth
+                            ? 'border-slate-500/30 bg-slate-500/10 text-slate-700 dark:text-slate-300'
+                            : geminiReady
+                              ? 'border-emerald-600/30 dark:border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                              : 'border-amber-500/35 bg-amber-500/10 text-amber-900 dark:text-amber-200'
+                        }`}
+                      >
+                        {isCheckingHealth ? (
+                          <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                        ) : geminiReady ? (
+                          <Check className="h-3 w-3 shrink-0" />
+                        ) : (
+                          <AlertCircle className="h-3 w-3 shrink-0" />
+                        )}
+                        <span>
+                          {isCheckingHealth
+                            ? t.source.checkingServer
+                            : geminiReady
+                              ? t.source.readyGemini
+                              : t.source.missingGemini}
+                        </span>
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {!isCheckingHealth && !geminiReady && (
+                        <button
+                          type="button"
+                          onClick={() => setMode('json_direct')}
+                          className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/12 bg-white dark:bg-[#080b12] px-4 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-[#d4a853]/50 transition-colors cursor-pointer"
+                        >
+                          <FileJson className="h-3.5 w-3.5 shrink-0 text-[#9a6b15] dark:text-[#e8c474]" />
+                          <span>{t.source.switchToReadyJson}</span>
+                        </button>
                       )}
-                      <span>{t.source.prepareAiBtn}</span>
-                    </button>
+                      <button
+                        type="button"
+                        disabled={!canSubmit}
+                        onClick={() => void handleSubmit()}
+                        className="btn-vip-gold inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold leading-snug text-center transition-all disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-4 w-4 shrink-0" />
+                        )}
+                        <span>{t.source.prepareAiBtn}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}

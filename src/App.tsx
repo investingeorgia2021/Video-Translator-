@@ -18,7 +18,10 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Copy,
   ExternalLink,
+  HardDrive,
+  LogIn,
   Megaphone,
   RefreshCw,
   X,
@@ -40,8 +43,10 @@ import { StepTtsMixCard, type TtsMixSettings } from './components/StepTtsMixCard
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   auth,
+  buildStandaloneAuthUrl,
   createGoogleAccountPickerProvider,
   describeFirebaseAuthError,
+  ensureAuthPersistence,
   formatUserFacingError,
   isInsideIframe,
 } from './firebase';
@@ -266,7 +271,15 @@ export default function App() {
   });
 
   const [authBusy, setAuthBusy] = useState<'signing_in' | 'signing_out' | 'switching' | null>(null);
-  const [authAlert, setAuthAlert] = useState<{ message: string; showOpenNewTab: boolean } | null>(null);
+  const [authAlert, setAuthAlert] = useState<{
+    code: string;
+    message: string;
+    showOpenNewTab: boolean;
+    showRedirectFallback: boolean;
+    showOriginCopy: boolean;
+    originHost: string;
+  } | null>(null);
+  const [showAuthModal, setShowAuthModal] = useState(false);
 
   const syncedJobIdRef = useRef<string | null>(null);
   const autoRenderTriggeredRef = useRef<string | null>(null);
@@ -371,20 +384,41 @@ export default function App() {
     [],
   );
 
-  // Handle top-level mobile browser redirect sign-in result
+  // Handle top-level browser redirect sign-in result and ?auth=signin standalone-tab handoff
   useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('auth') === 'signin') {
+        url.searchParams.delete('auth');
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+        if (!isInsideIframe()) {
+          setShowAuthModal(true);
+        }
+      }
+    } catch {
+      // ignore URL parsing errors
+    }
+
     if (isInsideIframe()) return;
     getRedirectResult(auth)
       .then((res) => {
         if (res?.user) {
           setAuthAlert(null);
+          setShowAuthModal(false);
           showToast(getUiText(uiLangRef.current).header.authSignedInToast);
         }
       })
       .catch((err) => {
         const info = describeFirebaseAuthError(err, uiLangRef.current, false);
         if (!info.isBenign && info.message) {
-          setAuthAlert({ message: info.message, showOpenNewTab: false });
+          setAuthAlert({
+            code: info.code,
+            message: info.message,
+            showOpenNewTab: false,
+            showRedirectFallback: info.showRedirectFallback,
+            showOriginCopy: info.showOriginCopy,
+            originHost: info.originHost,
+          });
         }
       });
   }, [showToast]);
@@ -396,6 +430,7 @@ export default function App() {
       setFirebaseUser(user);
       if (user) {
         setAuthAlert(null);
+        setShowAuthModal(false);
         // Immediately reflect the new user identity and clear any prior user's cloud lists
         const fallback = buildFallbackProfile(user);
         setUserProfile((prev) => (prev && prev.uid === user.uid ? prev : fallback));
@@ -501,9 +536,11 @@ export default function App() {
     const provider = createGoogleAccountPickerProvider();
 
     try {
-      // Call signInWithPopup directly inside the user click gesture (never after await signOut)
-      // so mobile Chrome / Safari do not block the popup window.
+      // Trigger signInWithPopup immediately inside the user click gesture (never after await signOut)
+      // so desktop/mobile browsers do not block the popup window. Persistence init runs in parallel.
+      void ensureAuthPersistence();
       const cred = await signInWithPopup(auth, provider);
+      setShowAuthModal(false);
       const switched = mode === 'switch' || Boolean(prevUid && cred.user.uid !== prevUid);
       const label = cred.user.email || cred.user.displayName || '';
       const baseToast = switched ? t.header.authSwitchedToast : t.header.authSignedInToast;
@@ -513,25 +550,69 @@ export default function App() {
       if (info.shouldTryRedirect) {
         showToast(info.message);
         try {
+          await ensureAuthPersistence();
           await signInWithRedirect(auth, provider);
           return;
         } catch (redirErr) {
           const redirInfo = describeFirebaseAuthError(redirErr, uiLang);
           if (!redirInfo.isBenign && redirInfo.message) {
             setAuthAlert({
+              code: redirInfo.code,
               message: redirInfo.message,
               showOpenNewTab: redirInfo.shouldSuggestFullTab,
+              showRedirectFallback: redirInfo.showRedirectFallback,
+              showOriginCopy: redirInfo.showOriginCopy,
+              originHost: redirInfo.originHost,
             });
           }
         }
       } else if ((!info.isBenign || info.shouldSuggestFullTab) && info.message) {
         setAuthAlert({
+          code: info.code,
           message: info.message,
           showOpenNewTab: info.shouldSuggestFullTab,
+          showRedirectFallback: info.showRedirectFallback,
+          showOriginCopy: info.showOriginCopy,
+          originHost: info.originHost,
         });
       }
     } finally {
       setAuthBusy(null);
+    }
+  };
+
+  const handleRedirectSignIn = async () => {
+    if (authBusy) return;
+    setAuthAlert(null);
+    setAuthBusy('signing_in');
+    const provider = createGoogleAccountPickerProvider();
+    try {
+      await ensureAuthPersistence();
+      await signInWithRedirect(auth, provider);
+    } catch (err) {
+      const info = describeFirebaseAuthError(err, uiLang);
+      if (!info.isBenign && info.message) {
+        setAuthAlert({
+          code: info.code,
+          message: info.message,
+          showOpenNewTab: info.shouldSuggestFullTab,
+          showRedirectFallback: info.showRedirectFallback,
+          showOriginCopy: info.showOriginCopy,
+          originHost: info.originHost,
+        });
+      }
+      setAuthBusy(null);
+    }
+  };
+
+  const handleCopyAuthDomain = async (host: string) => {
+    const value = host || (typeof window !== 'undefined' ? window.location.hostname : '');
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      showToast(`${t.header.domainCopied}: ${value}`);
+    } catch {
+      showToast(value);
     }
   };
 
@@ -558,8 +639,12 @@ export default function App() {
     } catch (err) {
       const info = describeFirebaseAuthError(err, uiLang);
       setAuthAlert({
+        code: info.code,
         message: info.message || formatUserFacingError(err, uiLang),
         showOpenNewTab: info.shouldSuggestFullTab,
+        showRedirectFallback: info.showRedirectFallback,
+        showOriginCopy: info.showOriginCopy,
+        originHost: info.originHost,
       });
     } finally {
       setAuthBusy(null);
@@ -1324,16 +1409,28 @@ export default function App() {
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 
-        {/* Global Auth Feedback / Mobile Preview Recovery Banner (visible across all views) */}
+        {/* Global Auth Feedback / Preview Recovery Banner (visible across all views) */}
         {authAlert && (
           <div
             role="alert"
-            className="border-b border-amber-500/35 bg-amber-500/12 dark:bg-amber-500/10 px-4 py-2.5 text-xs text-amber-950 dark:text-amber-100 sm:px-8"
+            className="border-b border-amber-500/35 bg-amber-500/12 dark:bg-amber-500/10 px-4 py-3 text-xs text-amber-950 dark:text-amber-100 sm:px-8"
           >
-            <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-2.5">
+            <div className="mx-auto flex max-w-[1380px] flex-wrap items-start sm:items-center justify-between gap-2.5">
               <div className="flex items-start gap-2 min-w-0 flex-1">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                <span className="min-w-0 break-words leading-relaxed">{authAlert.message}</span>
+                <div className="min-w-0 space-y-1">
+                  <p className="break-words leading-relaxed">{authAlert.message}</p>
+                  {authAlert.code && (
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-amber-900/80 dark:text-amber-200/80">
+                      <span className="rounded border border-amber-600/30 dark:border-amber-400/30 bg-white/70 dark:bg-[#0b0e15]/60 px-1.5 py-0.5 break-all">
+                        {authAlert.code}
+                      </span>
+                      {authAlert.originHost && authAlert.showOriginCopy && (
+                        <span className="break-all opacity-90">{authAlert.originHost}</span>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 max-w-full">
                 <button
@@ -1342,20 +1439,52 @@ export default function App() {
                   onClick={() => void handleSwitchAccount()}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-amber-600/35 dark:border-amber-400/35 bg-white/80 dark:bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-semibold text-amber-950 dark:text-amber-100 hover:bg-amber-500/20 transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" />
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0" />
                   <span>{t.header.retrySignIn}</span>
                 </button>
+                {authAlert.showRedirectFallback && (
+                  <button
+                    type="button"
+                    disabled={Boolean(authBusy)}
+                    onClick={() => void handleRedirectSignIn()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-600/35 dark:border-amber-400/35 bg-white/80 dark:bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-semibold text-amber-950 dark:text-amber-100 hover:bg-amber-500/20 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <LogIn className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t.header.redirectSignIn}</span>
+                  </button>
+                )}
                 {authAlert.showOpenNewTab && (
                   <a
-                    href={typeof window !== 'undefined' ? window.location.href : '#'}
+                    href={buildStandaloneAuthUrl()}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-b from-[#e4be6a] to-[#c79739] px-2.5 py-1.5 text-[11px] font-semibold text-[#0b0e15] hover:brightness-105 transition-all"
                   >
-                    <ExternalLink className="h-3.5 w-3.5" />
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                     <span>{t.header.openInNewTab}</span>
                   </a>
                 )}
+                {authAlert.showOriginCopy && authAlert.originHost && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyAuthDomain(authAlert.originHost)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-600/30 dark:border-amber-400/30 bg-white/70 dark:bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-medium text-amber-950 dark:text-amber-100 hover:bg-amber-500/18 transition-colors cursor-pointer"
+                  >
+                    <Copy className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t.header.copyDomain}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleChangeStorageMode('local');
+                    setAuthAlert(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/12 bg-white/60 dark:bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                >
+                  <HardDrive className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t.header.continueLocal}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setAuthAlert(null)}
@@ -1363,6 +1492,66 @@ export default function App() {
                   className="rounded-lg p-1 text-amber-800/70 dark:text-amber-200/70 hover:text-amber-950 dark:hover:text-white cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Standalone-Tab Guided Google Sign-In Modal (?auth=signin handoff from preview iframe) */}
+        {showAuthModal && !isAuthenticated && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs">
+            <div className="studio-panel w-full max-w-md space-y-4 rounded-2xl p-5 shadow-2xl">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-50">
+                    {t.header.authModalTitle}
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                    {t.header.authModalDesc}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAuthModal(false)}
+                  aria-label={t.common.clear}
+                  className="rounded-lg p-1.5 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  disabled={Boolean(authBusy)}
+                  onClick={() => void handleSignIn()}
+                  className="btn-vip-gold flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-55"
+                >
+                  <LogIn className="h-4 w-4 shrink-0" />
+                  <span>{authBusy === 'signing_in' ? t.header.signingIn : `Google · ${t.header.signIn} (Popup)`}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={Boolean(authBusy)}
+                  onClick={() => void handleRedirectSignIn()}
+                  className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 px-4 py-2 text-xs font-semibold text-[#855c12] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors cursor-pointer disabled:opacity-55"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t.header.redirectSignIn}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleChangeStorageMode('local');
+                    setShowAuthModal(false);
+                  }}
+                  className="flex min-h-[38px] w-full items-center justify-center gap-2 rounded-xl border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors cursor-pointer"
+                >
+                  <HardDrive className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t.header.continueLocal}</span>
                 </button>
               </div>
             </div>

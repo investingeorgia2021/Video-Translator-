@@ -208,3 +208,18 @@
 .btn-vip-emerald:hover:not(:disabled) {
   background: linear-gradient(180deg, #34d399 0%, #059669 100%);
 }
+
+/* Crisp white bottom captions with dark outline in the studio preview player */
+video::cue {
+  color: #ffffff;
+  background-color: transparent;
+  font-family: "Noto Sans Georgian", ui-sans-serif, system-ui, sans-serif;
+  font-weight: 600;
+  text-shadow:
+    -1.5px -1.5px 0 #000000,
+     1.5px -1.5px 0 #000000,
+    -1.5px  1.5px 0 #000000,
+     1.5px  1.5px 0 #000000,
+     0px    2px   6px rgba(0, 0, 0, 0.9);
+}
+

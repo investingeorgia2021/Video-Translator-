@@ -1,5 +1,12 @@
 import { initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  browserLocalPersistence,
+  browserSessionPersistence,
+  getAuth,
+  inMemoryPersistence,
+  setPersistence,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -8,6 +15,37 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+let persistencePromise: Promise<'local' | 'session' | 'memory'> | null = null;
+
+/**
+ * Ensures Firebase Auth picks the strongest storage persistence available in the current browser/iframe.
+ * Prevents immediate popup/session failures when third-party storage or IndexedDB is blocked in preview iframes.
+ */
+export function ensureAuthPersistence(): Promise<'local' | 'session' | 'memory'> {
+  if (persistencePromise) return persistencePromise;
+  persistencePromise = (async () => {
+    try {
+      await setPersistence(auth, browserLocalPersistence);
+      return 'local';
+    } catch {
+      try {
+        await setPersistence(auth, browserSessionPersistence);
+        return 'session';
+      } catch {
+        try {
+          await setPersistence(auth, inMemoryPersistence);
+        } catch {
+          // ignore — Firebase will keep default fallback
+        }
+        return 'memory';
+      }
+    }
+  })();
+  return persistencePromise;
+}
+
+void ensureAuthPersistence();
 
 export function createGoogleAccountPickerProvider(): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();
@@ -23,11 +61,32 @@ export function isInsideIframe(): boolean {
   }
 }
 
+export function getCurrentOriginHost(): string {
+  try {
+    return window.location.hostname || '';
+  } catch {
+    return '';
+  }
+}
+
+export function buildStandaloneAuthUrl(): string {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set('auth', 'signin');
+    return url.toString();
+  } catch {
+    return typeof window !== 'undefined' ? window.location.href : '#';
+  }
+}
+
 export interface AuthErrorDisplay {
   code: string;
   message: string;
   shouldTryRedirect: boolean;
   shouldSuggestFullTab: boolean;
+  showRedirectFallback: boolean;
+  showOriginCopy: boolean;
+  originHost: string;
   isBenign: boolean;
 }
 
@@ -40,29 +99,42 @@ export function describeFirebaseAuthError(
   const code = typeof errObj?.code === 'string' ? errObj.code : '';
   const rawMsg =
     error instanceof Error ? error.message : typeof errObj?.message === 'string' ? errObj.message : '';
+  const originHost = getCurrentOriginHost();
 
   if (code === 'auth/cancelled-popup-request') {
-    return { code, message: '', shouldTryRedirect: false, shouldSuggestFullTab: false, isBenign: true };
+    return {
+      code,
+      message: '',
+      shouldTryRedirect: false,
+      shouldSuggestFullTab: false,
+      showRedirectFallback: false,
+      showOriginCopy: false,
+      originHost,
+      isBenign: true,
+    };
   }
 
   if (code === 'auth/popup-closed-by-user') {
     const message =
       uiLang === 'en'
         ? inIframe
-          ? 'Google sign-in window closed before completing. In mobile preview, open the app in a new tab to switch accounts cleanly.'
-          : 'Google sign-in window was closed before completing.'
+          ? 'The Google sign-in popup closed before finishing. Preview iframes frequently block Google popups — open the app in a standalone tab to sign in cleanly.'
+          : 'Google sign-in window closed before completing. Try again or use Redirect sign-in.'
         : uiLang === 'ru'
           ? inIframe
-            ? 'Окно входа Google закрылось до завершения. В мобильном предпросмотре откройте приложение в отдельной вкладке.'
-            : 'Окно входа Google было закрыто до завершения.'
+            ? 'Окно входа Google закрылось до завершения. Фрейм предпросмотра часто блокирует popup-окна — откройте приложение в отдельной вкладке.'
+            : 'Окно входа Google закрылось до завершения. Повторите попытку или используйте вход через Redirect.'
           : inIframe
-            ? 'Google-ის შესვლის ფანჯარა დასრულებამდე დაიხურა. მობილურ პრევიუში სხვა ანგარიშზე გადასასვლელად გახსენით აპი ცალკე ტაბში.'
-            : 'Google-ის შესვლის ფანჯარა დასრულებამდე დაიხურა.';
+            ? 'Google-ის შესვლის ფანჯარა დასრულებამდე დაიხურა. AI Studio-ის პრევიუში ბრაუზერი ხშირად ბლოკავს popup ფანჯარას — გახსენით აპი ცალკე ტაბში.'
+            : 'Google-ის შესვლის ფანჯარა დასრულებამდე დაიხურა. სცადეთ თავიდან ან გამოიყენეთ Redirect შესვლა.';
     return {
       code,
       message,
       shouldTryRedirect: false,
       shouldSuggestFullTab: inIframe,
+      showRedirectFallback: !inIframe,
+      showOriginCopy: inIframe,
+      originHost,
       isBenign: !inIframe,
     };
   }
@@ -75,20 +147,23 @@ export function describeFirebaseAuthError(
     const message =
       uiLang === 'en'
         ? inIframe
-          ? 'The browser blocked the Google sign-in popup inside the preview frame. Open the app in a standalone tab to sign in or switch accounts.'
+          ? 'The browser blocked the Google sign-in popup inside the preview frame. Open the app in a standalone tab or use Redirect sign-in there.'
           : 'The browser blocked the Google sign-in popup. Redirecting to Google sign-in...'
         : uiLang === 'ru'
           ? inIframe
             ? 'Браузер заблокировал всплывающее окно Google внутри предпросмотра. Откройте приложение в отдельной вкладке.'
             : 'Браузер заблокировал всплывающее окно Google. Переходим на страницу входа...'
           : inIframe
-            ? 'ბრაუზერმა პრევიუ ფანჯარაში დაბლოკა Google-ის ავტორიზაცია. ანგარიშის შესაცვლელად გახსენით აპი ცალკე ტაბში.'
-            : 'ბრაუზერმა დაბლოკა Google-ის popup ფანჯარა. მიმდინარეობს პირდაპირი გადამისამართება...';
+            ? 'ბრაუზერმა პრევიუ ფანჯარაში დაბლოკა Google-ის popup ავტორიზაცია. გახსენით აპი ცალკე ტაბში და შედით Popup ან Redirect რეჟიმით.'
+            : 'ბრაუზერმა დაბლოკა Google-ის popup ფანჯარა. მიმდინარეობს Redirect გადამისამართება...';
     return {
       code,
       message,
       shouldTryRedirect: !inIframe,
       shouldSuggestFullTab: inIframe,
+      showRedirectFallback: !inIframe,
+      showOriginCopy: false,
+      originHost,
       isBenign: false,
     };
   }
@@ -96,11 +171,39 @@ export function describeFirebaseAuthError(
   if (code === 'auth/unauthorized-domain') {
     const message =
       uiLang === 'en'
-        ? 'This preview domain is not yet authorized in Firebase Auth. Try opening the main app URL or adding the domain in Firebase Console.'
+        ? `This domain (${originHost || 'preview'}) is not yet in Firebase Auth Authorized domains. Copy the domain and add it in Firebase Console → Authentication → Settings.`
         : uiLang === 'ru'
-          ? 'Этот домен предпросмотра не добавлен в Firebase Auth. Откройте основной URL или добавьте домен в Firebase Console.'
-          : 'ეს დომენი Firebase Auth-ში ჯერ არ არის დამატებული. გახსენით აპი ცალკე ტაბში ან დაამატეთ დომენი Firebase Console-ში.';
-    return { code, message, shouldTryRedirect: false, shouldSuggestFullTab: inIframe, isBenign: false };
+          ? `Этот домен (${originHost || 'preview'}) не добавлен в Firebase Auth (Authorized domains). Скопируйте домен и добавьте его в Firebase Console → Authentication → Settings.`
+          : `ეს დომენი (${originHost || 'პრევიუ'}) ჯერ არ არის დამატებული Firebase Auth-ის Authorized domains სიაში. დააკოპირეთ დომენი და დაამატეთ Firebase Console-ში.`;
+    return {
+      code,
+      message,
+      shouldTryRedirect: false,
+      shouldSuggestFullTab: inIframe,
+      showRedirectFallback: false,
+      showOriginCopy: true,
+      originHost,
+      isBenign: false,
+    };
+  }
+
+  if (code === 'auth/operation-not-allowed') {
+    const message =
+      uiLang === 'en'
+        ? 'Google sign-in provider is disabled in Firebase Console. Enable Google under Authentication → Sign-in method.'
+        : uiLang === 'ru'
+          ? 'Вход через Google отключён в Firebase Console. Включите его в Authentication → Sign-in method.'
+          : 'Google ავტორიზაცია გამორთულია Firebase Console-ში. ჩართეთ Google პროვაიდერი Authentication → Sign-in method განყოფილებაში.';
+    return {
+      code,
+      message,
+      shouldTryRedirect: false,
+      shouldSuggestFullTab: false,
+      showRedirectFallback: false,
+      showOriginCopy: false,
+      originHost,
+      isBenign: false,
+    };
   }
 
   if (code === 'auth/network-request-failed') {
@@ -110,21 +213,33 @@ export function describeFirebaseAuthError(
         : uiLang === 'ru'
           ? 'Сетевая ошибка при входе через Google. Проверьте подключение и повторите.'
           : 'ქსელის შეცდომა Google ავტორიზაციისას. შეამოწმეთ ინტერნეტი და სცადეთ თავიდან.';
-    return { code, message, shouldTryRedirect: false, shouldSuggestFullTab: false, isBenign: false };
+    return {
+      code,
+      message,
+      shouldTryRedirect: false,
+      shouldSuggestFullTab: false,
+      showRedirectFallback: !inIframe,
+      showOriginCopy: false,
+      originHost,
+      isBenign: false,
+    };
   }
 
   const fallback =
     uiLang === 'en'
-      ? `Google sign-in failed${code ? ` (${code})` : ''}. ${rawMsg || 'Please try again.'}`
+      ? `Google sign-in failed${code ? ` (${code})` : ''}. ${rawMsg || (inIframe ? 'Open in a standalone tab or try Redirect.' : 'Please try again or use Redirect.')}`
       : uiLang === 'ru'
-        ? `Ошибка входа через Google${code ? ` (${code})` : ''}. ${rawMsg || 'Попробуйте снова.'}`
-        : `Google ავტორიზაცია ვერ შესრულდა${code ? ` (${code})` : ''}. ${inIframe ? 'სცადეთ ცალკე ტაბში გახსნა.' : 'სცადეთ თავიდან.'}`;
+        ? `Ошибка входа через Google${code ? ` (${code})` : ''}. ${rawMsg || (inIframe ? 'Откройте в отдельной вкладке.' : 'Попробуйте снова или выберите Redirect.')}`
+        : `Google ავტორიზაცია ვერ შესრულდა${code ? ` (${code})` : ''}. ${inIframe ? 'გახსენით აპი ცალკე ტაბში ან შეამოწმეთ დომენი.' : 'სცადეთ თავიდან ან გამოიყენეთ Redirect შესვლა.'}`;
 
   return {
     code: code || 'auth/unknown',
     message: fallback,
     shouldTryRedirect: false,
     shouldSuggestFullTab: inIframe,
+    showRedirectFallback: !inIframe,
+    showOriginCopy: Boolean(originHost),
+    originHost,
     isBenign: false,
   };
 }

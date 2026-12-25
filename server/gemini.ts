@@ -7,22 +7,29 @@ import {
   type TargetLanguageCode,
 } from '../src/shared/dubsync.ts';
 
-const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+let cachedKey = '';
+let cachedAi: GoogleGenAI | null = null;
+let cachedAudioAi: GoogleGenAI | null = null;
 
-const ai = apiKey
-  ? new GoogleGenAI({
+function getGeminiApiKey(): string {
+  return (process.env.GEMINI_API_KEY || '').trim();
+}
+
+function getAiClient(): GoogleGenAI | null {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) return null;
+  if (apiKey !== cachedKey || !cachedAi) {
+    cachedKey = apiKey;
+    cachedAi = new GoogleGenAI({
       apiKey,
       httpOptions: {
         headers: {
           'User-Agent': 'aistudio-build',
         },
       },
-    })
-  : null;
-
-// Dedicated v1beta client for Gemini 3.8 TTS models
-const audioAi = apiKey
-  ? new GoogleGenAI({
+    });
+    // Dedicated v1beta client for Gemini 3.8 TTS models
+    cachedAudioAi = new GoogleGenAI({
       apiKey,
       apiVersion: 'v1beta',
       httpOptions: {
@@ -30,11 +37,18 @@ const audioAi = apiKey
           'User-Agent': 'aistudio-build',
         },
       },
-    })
-  : null;
+    });
+  }
+  return cachedAi;
+}
+
+function getAudioAiClient(): GoogleGenAI | null {
+  getAiClient();
+  return getGeminiApiKey() ? cachedAudioAi : null;
+}
 
 export function isGeminiConfigured(): boolean {
-  return Boolean(ai && audioAi);
+  return Boolean(getGeminiApiKey());
 }
 
 const ALLOWED_TRANSCRIBE_MODELS = new Set([
@@ -50,6 +64,7 @@ export async function transcribeAndTranslateWithGemini(
   onLog: (msg: string) => void,
   targetLang: TargetLanguageCode = 'ka',
 ): Promise<Segment[]> {
+  const ai = getAiClient();
   if (!ai) {
     throw new Error(
       'GEMINI_API_KEY არ არის კონფიგურირებული სერვერზე. გამოიყენეთ უფასო „მზა JSON — Gemini-ს ჩატიდან“ რეჟიმი ან დაამატეთ გასაღები პარამეტრებში.',
@@ -231,6 +246,7 @@ export async function translateSegmentsWithGemini(
   segments: Segment[],
   targetLang: TargetLanguageCode,
 ): Promise<Segment[]> {
+  const ai = getAiClient();
   if (!ai) {
     throw new Error(
       'GEMINI_API_KEY არ არის კონფიგურირებული სერვერზე. შეგიძლიათ ჩასვათ უკვე ნათარგმნი JSON უფასო გახმოვანებისთვის.',
@@ -347,6 +363,7 @@ export async function rewriteSegmentsForDurationWithGemini(
   items: DurationRewriteInputItem[],
   targetLang: TargetLanguageCode = 'ka',
 ): Promise<Map<number, DurationRewriteOutputItem>> {
+  const ai = getAiClient();
   if (!ai) {
     throw new Error(
       'GEMINI_API_KEY არ არის კონფიგურირებული სერვერზე. შეგიძლიათ გამოიყენოთ „პრომპტის კოპირება (გარე AI)“ და უკან შემოიტანოთ პასუხი.',
@@ -461,6 +478,7 @@ export async function synthesizeGeminiAudioWav(
   voice: string,
   targetLang: TargetLanguageCode = 'ka',
 ): Promise<Buffer> {
+  const audioAi = getAudioAiClient();
   if (!audioAi) {
     throw new Error(
       'GEMINI_API_KEY არ არის დაყენებული. აირჩიეთ უფასო Microsoft Edge Neural TTS ან Google TTS.',

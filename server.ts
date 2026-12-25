@@ -40,7 +40,12 @@ import {
   serializeJobStatus,
   startJobCleanupScheduler,
 } from './server/jobs.ts';
-import { applyVoiceProfileToMp3, checkBinaries, inspectChannelWithYtDlp } from './server/media.ts';
+import {
+  applyVoiceProfileToMp3,
+  checkBinaries,
+  inspectChannelWithYtDlp,
+  muxSubtitledMp4,
+} from './server/media.ts';
 import {
   runAudioOnlyPipeline,
   runPreparePipeline,
@@ -763,7 +768,7 @@ const BENIGN_STREAM_ERROR_CODES = new Set([
   'ERR_STREAM_PREMATURE_CLOSE',
 ]);
 
-app.get('/api/file/:jobId/:kind', (req, res) => {
+app.get('/api/file/:jobId/:kind', async (req, res) => {
   try {
     const jobId = String(req.params.jobId || '').trim();
     const kind = String(req.params.kind || '').trim();
@@ -814,6 +819,28 @@ app.get('/api/file/:jobId/:kind', (req, res) => {
         downloadName = `dubbed_${langTag}.mp4`;
         contentType = 'video/mp4';
         break;
+      case 'mp4_subtitled': {
+        const cleanMp4 = job?.outputMp4Path || resolveSafeChildPath(jobDir, 'dubbed_ka.mp4');
+        const srtFile = job?.outputSrtPath || resolveSafeChildPath(jobDir, 'georgian_dub_actual.srt');
+        const subMp4 = resolveSafeChildPath(jobDir, 'dubbed_ka_subtitled.mp4');
+        if (!fs.existsSync(cleanMp4)) {
+          res.status(404).json({ error: 'ვიდეო ფაილი ვერ მოიძებნა.' });
+          return;
+        }
+        if (!fs.existsSync(srtFile)) {
+          res.status(404).json({ error: 'სუბტიტრების ფაილი (.SRT) ვერ მოიძებნა.' });
+          return;
+        }
+        filePath = await muxSubtitledMp4({
+          sourceMp4Path: cleanMp4,
+          srtPath: srtFile,
+          outputMp4Path: subMp4,
+          targetLang: langTag,
+        });
+        downloadName = `dubbed_${langTag}_with_subs.mp4`;
+        contentType = 'video/mp4';
+        break;
+      }
       case 'mp3':
         filePath = job?.outputMp3Path || resolveSafeChildPath(jobDir, 'georgian_only_synced.mp3');
         downloadName = `dubsync_${langTag}_synced.mp3`;

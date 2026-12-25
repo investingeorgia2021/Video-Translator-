@@ -23,7 +23,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { isInsideIframe } from '../firebase';
+import { buildStandaloneAuthUrl, isInsideIframe } from '../firebase';
 import {
   UI_LANGUAGE_OPTIONS,
   getTargetLangDisplayName,
@@ -549,7 +549,7 @@ export function Header({
 
                   {inIframe && (
                     <a
-                      href={typeof window !== 'undefined' ? window.location.href : '#'}
+                      href={buildStandaloneAuthUrl()}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => setOpenMenu(null)}

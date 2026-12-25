@@ -79,6 +79,12 @@ export interface UiDictionary {
     signInOtherAccount: string;
     openInNewTab: string;
     retrySignIn: string;
+    redirectSignIn: string;
+    copyDomain: string;
+    domainCopied: string;
+    continueLocal: string;
+    authModalTitle: string;
+    authModalDesc: string;
     authSignedInToast: string;
     authSwitchedToast: string;
     authSignedOutToast: string;
@@ -140,6 +146,16 @@ export interface UiDictionary {
     modelLabel: string;
     aiInfoHint: string;
     logsTitle: string;
+    readyVideo: string;
+    missingVideo: string;
+    readyJson: string;
+    missingJson: string;
+    invalidJson: string;
+    readyGemini: string;
+    missingGemini: string;
+    checkingServer: string;
+    switchToReadyJson: string;
+    insertSampleQuick: string;
   };
   editor: {
     title: string;
@@ -216,6 +232,10 @@ export interface UiDictionary {
     playerRetryBtn: string;
     downloadsTitle: string;
     dlMp4: string;
+    dlMp4WithSubs: string;
+    dlMp4NoSubs: string;
+    dlMp4Preparing: string;
+    dlMp4SubsNote: string;
     dlMp3: string;
     dlWav: string;
     dlBg: string;
@@ -461,12 +481,18 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       switchingAccount: 'ანგარიშის არჩევა...',
       signInOtherAccount: 'სხვა ანგარიშით შესვლა',
       openInNewTab: 'ცალკე ტაბში გახსნა',
-      retrySignIn: 'თავიდან ცდა',
+      retrySignIn: 'თავიდან ცდა (Popup)',
+      redirectSignIn: 'Redirect შესვლა',
+      copyDomain: 'დომენის კოპირება',
+      domainCopied: 'დომენი დაკოპირდა',
+      continueLocal: 'ლოკალურად გაგრძელება',
+      authModalTitle: 'Google ანგარიშში შესვლა',
+      authModalDesc: 'აირჩიეთ სასურველი შესვლის მეთოდი. თუ ბრაუზერი Popup ფანჯარას ბლოკავს, გამოიყენეთ Redirect შესვლა.',
       authSignedInToast: 'ავტორიზაცია წარმატებულია — ღრუბლოვანი სინქრონიზაცია ჩაირთო.',
       authSwitchedToast: 'ანგარიში წარმატებით შეიცვალა.',
       authSignedOutToast: 'ანგარიშიდან გამოხვედით. ახლა შეგიძლიათ შეხვიდეთ სხვა ანგარიშით.',
       profileSyncWarning: 'სესია აქტიურია, მაგრამ ღრუბლოვანი პროფილი დროებით ვერ დასინქრონდა.',
-      iframeAuthHint: 'მობილურ პრევიუში სხვა Google ანგარიშზე გადასასვლელად, საჭიროებისას გახსენით აპი ცალკე ტაბში.',
+      iframeAuthHint: 'პრევიუ ფანჯარაში თუ Google იბლოკება, გახსენით აპი ცალკე ტაბში.',
       guestUser: 'სტუმარი',
       adminBadge: 'ადმინი',
       quotaUsed: 'ამ თვის რენდერები',
@@ -527,6 +553,16 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       modelLabel: 'Gemini AI მოდელი',
       aiInfoHint: 'სერვერი გადმოწერს ვიდეოს, გაგზავნის Gemini AI-ში სრული ტაიმკოდებით ტრანსკრიფციისთვის და თარგმნის არჩეულ სამიზნე ენაზე.',
       logsTitle: 'დამუშავების მიმდინარეობა',
+      readyVideo: 'ვიდეო მზადაა',
+      missingVideo: 'აკლია ვიდეო ან ბმული',
+      readyJson: 'JSON სეგმენტები მზადაა',
+      missingJson: 'ჩასვით ან ატვირთეთ სეგმენტების JSON',
+      invalidJson: 'გაასწორეთ JSON ფორმატი',
+      readyGemini: 'AI სერვერი მზადაა',
+      missingGemini: 'სერვერზე აკლია GEMINI_API_KEY',
+      checkingServer: 'სერვერის შემოწმება...',
+      switchToReadyJson: 'მზა JSON-ზე გადასვლა (უფასო)',
+      insertSampleQuick: 'ნიმუშის ჩასმა',
     },
     editor: {
       title: 'სინქრონიზაციის სტუდია და რედაქტორი',
@@ -603,6 +639,10 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       playerRetryBtn: 'ხელახლა ჩატვირთვა',
       downloadsTitle: 'მასტერ-ფაილების ჩამოტვირთვა',
       dlMp4: 'საბოლოო დუბლირებული ვიდეო (.MP4)',
+      dlMp4WithSubs: 'ჩამოტვირთვა წარწერებით (.MP4)',
+      dlMp4NoSubs: 'ჩამოტვირთვა წარწერების გარეშე (.MP4)',
+      dlMp4Preparing: 'სუბტიტრების ჩაშენება...',
+      dlMp4SubsNote: 'გამორთვადი სუბტიტრების ტრეკით (mov_text) — მხარდაჭერილ პლეერებში ჩართვა/გამორთვა შესაძლებელია.',
       dlMp3: 'მხოლოდ გახმოვანების აუდიო (.MP3)',
       dlWav: 'უდანაკარგო აუდიო (.WAV)',
       dlBg: 'ამოღებული ფონური მუსიკა (.MP3)',
@@ -833,12 +873,18 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       switchingAccount: 'Choosing account...',
       signInOtherAccount: 'Sign in with another account',
       openInNewTab: 'Open in New Tab',
-      retrySignIn: 'Try Again',
+      retrySignIn: 'Try Again (Popup)',
+      redirectSignIn: 'Sign in with Redirect',
+      copyDomain: 'Copy Domain',
+      domainCopied: 'Domain copied',
+      continueLocal: 'Continue Locally',
+      authModalTitle: 'Sign in with Google',
+      authModalDesc: 'Choose your preferred sign-in method. If your browser blocks popups, use Redirect sign-in.',
       authSignedInToast: 'Signed in successfully — cloud sync is active.',
       authSwitchedToast: 'Account switched successfully.',
       authSignedOutToast: 'Signed out. You can now sign in with another account.',
       profileSyncWarning: 'Signed in, but cloud profile sync is temporarily unavailable.',
-      iframeAuthHint: 'If Google blocks switching inside mobile preview, open the app in a standalone tab.',
+      iframeAuthHint: 'If Google blocks popups inside preview, open the app in a standalone tab.',
       guestUser: 'Guest',
       adminBadge: 'Admin',
       quotaUsed: 'Monthly Renders',
@@ -899,6 +945,16 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       modelLabel: 'Gemini AI Model',
       aiInfoHint: 'The server will download the video, transcribe all timestamps with Gemini AI, and translate into your selected target language.',
       logsTitle: 'Processing Activity',
+      readyVideo: 'Video ready',
+      missingVideo: 'Add video or URL',
+      readyJson: 'JSON segments ready',
+      missingJson: 'Paste or upload segments JSON',
+      invalidJson: 'Fix JSON format',
+      readyGemini: 'AI server ready',
+      missingGemini: 'GEMINI_API_KEY missing on server',
+      checkingServer: 'Checking server...',
+      switchToReadyJson: 'Switch to Ready JSON (Free)',
+      insertSampleQuick: 'Insert Sample',
     },
     editor: {
       title: 'Sync Studio & Segment Editor',
@@ -975,6 +1031,10 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       playerRetryBtn: 'Retry Playback',
       downloadsTitle: 'Download Master Assets',
       dlMp4: 'Final Dubbed Video (.MP4)',
+      dlMp4WithSubs: 'Download with Subtitles (.MP4)',
+      dlMp4NoSubs: 'Download without Subtitles (.MP4)',
+      dlMp4Preparing: 'Embedding subtitles...',
+      dlMp4SubsNote: 'Includes a toggleable mov_text subtitle track that can be turned on or off in supported players.',
       dlMp3: 'Dubbed Voice Only (.MP3)',
       dlWav: 'Lossless Voice Master (.WAV)',
       dlBg: 'Extracted Background Music (.MP3)',
@@ -1205,12 +1265,18 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       switchingAccount: 'Выбор аккаунта...',
       signInOtherAccount: 'Войти в другой аккаунт',
       openInNewTab: 'Открыть в новой вкладке',
-      retrySignIn: 'Повторить',
+      retrySignIn: 'Повторить (Popup)',
+      redirectSignIn: 'Войти через Redirect',
+      copyDomain: 'Копировать домен',
+      domainCopied: 'Домен скопирован',
+      continueLocal: 'Продолжить локально',
+      authModalTitle: 'Вход через Google',
+      authModalDesc: 'Выберите удобный способ входа. Если браузер блокирует всплывающее окно, используйте вход через Redirect.',
       authSignedInToast: 'Вход выполнен — облачная синхронизация активна.',
       authSwitchedToast: 'Аккаунт успешно изменён.',
       authSignedOutToast: 'Вы вышли из аккаунта. Теперь можно войти под другим.',
       profileSyncWarning: 'Вход выполнен, но облачный профиль временно недоступен.',
-      iframeAuthHint: 'Если Google блокирует смену аккаунта в предпросмотре, откройте приложение в отдельной вкладке.',
+      iframeAuthHint: 'Если Google блокирует окна в предпросмотре, откройте приложение в отдельной вкладке.',
       guestUser: 'Гость',
       adminBadge: 'Админ',
       quotaUsed: 'Рендеров в месяце',
@@ -1271,6 +1337,16 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       modelLabel: 'Модель Gemini AI',
       aiInfoHint: 'Сервер загрузит видео, выполнит точную транскрипцию с таймкодами через Gemini AI и переведёт на выбранный язык.',
       logsTitle: 'Ход обработки',
+      readyVideo: 'Видео готово',
+      missingVideo: 'Добавьте видео или ссылку',
+      readyJson: 'JSON-сегменты готовы',
+      missingJson: 'Вставьте или загрузите JSON сегментов',
+      invalidJson: 'Исправьте формат JSON',
+      readyGemini: 'AI-сервер готов',
+      missingGemini: 'На сервере нет GEMINI_API_KEY',
+      checkingServer: 'Проверка сервера...',
+      switchToReadyJson: 'Перейти на «Готовый JSON»',
+      insertSampleQuick: 'Вставить пример',
     },
     editor: {
       title: 'Студия синхронизации и редактор',
@@ -1347,6 +1423,10 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       playerRetryBtn: 'Повторить загрузку',
       downloadsTitle: 'Скачивание мастер-файлов',
       dlMp4: 'Итоговое дублированное видео (.MP4)',
+      dlMp4WithSubs: 'Скачать с субтитрами (.MP4)',
+      dlMp4NoSubs: 'Скачать без субтитров (.MP4)',
+      dlMp4Preparing: 'Встраивание субтитров...',
+      dlMp4SubsNote: 'Встроенная отключаемая дорожка субтитров (mov_text) — можно включать и выключать в плеерах.',
       dlMp3: 'Только дорожка озвучки (.MP3)',
       dlWav: 'Аудио без потерь (.WAV)',
       dlBg: 'Извлечённая фоновая музыка (.MP3)',

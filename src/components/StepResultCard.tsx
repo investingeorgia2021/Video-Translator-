@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Captions,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -488,6 +489,38 @@ export function StepResultCard({
               )}
 
               <div className="space-y-2.5">
+                {job.hasMp4 && job.hasSrt && (
+                  <button
+                    type="button"
+                    disabled={Boolean(downloadingKey)}
+                    onClick={() =>
+                      void handleChunkedDownload(
+                        'mp4_subtitled',
+                        `/api/file/${job.jobId}/mp4_subtitled?v=${cacheKey}`,
+                        `dubbed_${langTag}_with_subs.mp4`,
+                        'video/mp4',
+                      )
+                    }
+                    className="btn-vip-emerald flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3.5 text-sm font-semibold transition-all cursor-pointer disabled:opacity-70"
+                  >
+                    <span className="inline-flex items-center gap-2.5 min-w-0">
+                      {downloadingKey === 'mp4_subtitled' ? (
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                      ) : (
+                        <Captions className="h-4 w-4 shrink-0" />
+                      )}
+                      <span className="min-w-0 break-words text-left leading-snug">
+                        {downloadingKey === 'mp4_subtitled'
+                          ? downloadProgress > 0
+                            ? `${t.result.dlMp4WithSubs} · ${downloadProgress}%`
+                            : t.result.dlMp4Preparing
+                          : t.result.dlMp4WithSubs}
+                      </span>
+                    </span>
+                    <Download className="h-4 w-4 shrink-0" />
+                  </button>
+                )}
+
                 {job.hasMp4 && (
                   <button
                     type="button"
@@ -500,22 +533,34 @@ export function StepResultCard({
                         'video/mp4',
                       )
                     }
-                    className="btn-vip-emerald flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3.5 text-sm font-semibold transition-all cursor-pointer disabled:opacity-70"
+                    className={`${
+                      job.hasSrt
+                        ? 'studio-inset text-slate-900 dark:text-slate-100 hover:border-slate-900/25 dark:hover:border-white/20 hover:bg-slate-100 dark:hover:bg-[#101625] py-3 font-medium'
+                        : 'btn-vip-emerald py-3.5 font-semibold'
+                    } flex w-full items-center justify-between gap-3 rounded-xl px-4 text-sm transition-all cursor-pointer disabled:opacity-70`}
                   >
                     <span className="inline-flex items-center gap-2.5 min-w-0">
                       {downloadingKey === 'mp4' ? (
                         <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
                       ) : (
-                        <Film className="h-4 w-4 shrink-0" />
+                        <Film className={`h-4 w-4 shrink-0 ${job.hasSrt ? 'text-emerald-700 dark:text-emerald-400' : ''}`} />
                       )}
-                      <span className="truncate">
+                      <span className="min-w-0 break-words text-left leading-snug">
                         {downloadingKey === 'mp4'
-                          ? `${t.result.dlMp4} · ${downloadProgress}%`
-                          : t.result.dlMp4}
+                          ? `${t.result.dlMp4NoSubs} · ${downloadProgress}%`
+                          : job.hasSrt
+                            ? t.result.dlMp4NoSubs
+                            : t.result.dlMp4}
                       </span>
                     </span>
-                    <Download className="h-4 w-4 shrink-0" />
+                    <Download className={`h-4 w-4 shrink-0 ${job.hasSrt ? 'text-slate-600 dark:text-slate-400' : ''}`} />
                   </button>
+                )}
+
+                {job.hasMp4 && job.hasSrt && (
+                  <p className="px-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400 break-words">
+                    {t.result.dlMp4SubsNote}
+                  </p>
                 )}
 
                 {job.hasMp3 && (

@@ -918,3 +918,100 @@ export async function mixAndMuxFinalVideo(opts: MuxOptions): Promise<MuxResult> 
     sourcePixFmt: probe.videoPixFmt || 'unknown',
   };
 }
+
+const activeSubtitleMuxes = new Map<string, Promise<string>>();
+
+/**
+ * Losslessly muxes a UTF-8 SRT file into an existing MP4 as a toggleable default mov_text track.
+ * Cached by mtime against source MP4 and SRT, written atomically, and deduplicated across concurrent downloads.
+ */
+export async function muxSubtitledMp4(opts: {
+  sourceMp4Path: string;
+  srtPath: string;
+  outputMp4Path: string;
+  targetLang: TargetLanguageCode;
+}): Promise<string> {
+  const { sourceMp4Path, srtPath, outputMp4Path, targetLang } = opts;
+
+  if (!fs.existsSync(sourceMp4Path) || !fs.existsSync(srtPath)) {
+    throw new Error('სუბტიტრებიანი ვიდეოს ასაწყობად MP4 ან SRT ფაილი ვერ მოიძებნა.');
+  }
+
+  // Return cached file if it is newer than both source MP4 and SRT and non-empty
+  if (fs.existsSync(outputMp4Path)) {
+    const outStat = fs.statSync(outputMp4Path);
+    const mp4Stat = fs.statSync(sourceMp4Path);
+    const srtStat = fs.statSync(srtPath);
+    if (
+      outStat.size > 4096 &&
+      outStat.mtimeMs >= mp4Stat.mtimeMs &&
+      outStat.mtimeMs >= srtStat.mtimeMs
+    ) {
+      return outputMp4Path;
+    }
+  }
+
+  const inflight = activeSubtitleMuxes.get(outputMp4Path);
+  if (inflight) {
+    return inflight;
+  }
+
+  const task = (async () => {
+    const langSpec = getTargetLanguageSpec(targetLang);
+    const tmpPath = `${outputMp4Path}.${process.pid}.${Date.now()}.tmp.mp4`;
+    try {
+      const args = [
+        '-y',
+        '-i',
+        sourceMp4Path,
+        '-sub_charenc',
+        'UTF-8',
+        '-i',
+        srtPath,
+        '-map',
+        '0:v',
+        '-map',
+        '0:a',
+        '-map',
+        '1:0',
+        '-c:v',
+        'copy',
+        '-c:a',
+        'copy',
+        '-c:s',
+        'mov_text',
+        '-metadata:s:s:0',
+        `language=${langSpec.iso639_2}`,
+        '-metadata:s:s:0',
+        `title=${langSpec.nativeName}`,
+        '-disposition:s:0',
+        'default',
+        '-movflags',
+        '+faststart',
+        tmpPath,
+      ];
+
+      await runFfmpeg(args);
+
+      if (!fs.existsSync(tmpPath) || fs.statSync(tmpPath).size <= 4096) {
+        throw new Error('სუბტიტრებიანი MP4 ფაილი ვერ აიწყო ან ცარიელია.');
+      }
+
+      fs.renameSync(tmpPath, outputMp4Path);
+      return outputMp4Path;
+    } catch (err) {
+      try {
+        fs.rmSync(tmpPath, { force: true });
+      } catch {
+        // Ignore cleanup failure
+      }
+      throw err;
+    } finally {
+      activeSubtitleMuxes.delete(outputMp4Path);
+    }
+  })();
+
+  activeSubtitleMuxes.set(outputMp4Path, task);
+  return task;
+}
+
