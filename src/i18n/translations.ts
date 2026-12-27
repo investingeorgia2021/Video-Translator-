@@ -44,9 +44,11 @@ export interface UiDictionary {
     audioShort: string;
     projectsShort: string;
     channelsShort: string;
+    voicesShort: string;
     menuShort: string;
     videoStudio: string;
     audioStudio: string;
+    myVoices: string;
     projectsArchive: string;
     channelsImport: string;
     billingQuota: string;
@@ -156,6 +158,22 @@ export interface UiDictionary {
     checkingServer: string;
     switchToReadyJson: string;
     insertSampleQuick: string;
+    uploadModeLabel: string;
+    uploadModeOriginal: string;
+    uploadModeOriginalDesc: string;
+    uploadModeCompress: string;
+    uploadModeCompressDesc: string;
+    compressSpeedNote: string;
+    largeFileChunkNote: string;
+    compressingVideo: string;
+    uploadingVideo: string;
+    assemblingVideo: string;
+    uploadRetryBtn: string;
+    uploadCancelBtn: string;
+    uploadCanceled: string;
+    compressFallbackNote: string;
+    compressSavedNote: string;
+    switchToOriginalRetry: string;
   };
   editor: {
     title: string;
@@ -198,6 +216,11 @@ export interface UiDictionary {
     bgUploaded: string;
     bgNotUploaded: string;
     uploadAudio: string;
+    bgUploading: string;
+    bgAssembling: string;
+    bgUploadCancel: string;
+    bgUploadRetry: string;
+    bgUploadCanceled: string;
     replicateActive: string;
     replicateInactive: string;
     bgVolumeLabel: string;
@@ -211,6 +234,11 @@ export interface UiDictionary {
     embedSubtitlesLabel: string;
     renderBtn: string;
     renderingBtn: string;
+    masteringLabel: string;
+    masterBroadcast14: string;
+    masterReelsPunch: string;
+    masterPodcastWarm: string;
+    masterRawNone: string;
   };
   result: {
     title: string;
@@ -236,6 +264,22 @@ export interface UiDictionary {
     dlMp4NoSubs: string;
     dlMp4Preparing: string;
     dlMp4SubsNote: string;
+    dlMp4Burned: string;
+    dlMp4BurnedPreparing: string;
+    burnDesignerTitle: string;
+    burnSizeLabel: string;
+    burnSizeSmall: string;
+    burnSizeMedium: string;
+    burnSizeLarge: string;
+    burnPosLabel: string;
+    burnPosBottom: string;
+    burnPosMiddle: string;
+    burnPosTop: string;
+    burnStyleLabel: string;
+    burnStyleOutline: string;
+    burnStyleBox: string;
+    dlAss: string;
+    ttsCacheLabel: string;
     dlMp3: string;
     dlWav: string;
     dlBg: string;
@@ -377,6 +421,67 @@ export interface UiDictionary {
     restoredRetryingToast: string;
     stillBlockedToast: string;
   };
+  audioDub: {
+    tabDubFile: string;
+    tabFromJson: string;
+    title: string;
+    subtitle: string;
+    sourceStepTitle: string;
+    dropHint: string;
+    chooseAudioBtn: string;
+    formatsHint: string;
+    uploadingLabel: string;
+    assemblingLabel: string;
+    uploadReadyLabel: string;
+    retryUploadBtn: string;
+    modeJsonTitle: string;
+    modeJsonDesc: string;
+    modeAiTitle: string;
+    modeAiDesc: string;
+    copyPromptBtn: string;
+    promptCopied: string;
+    uploadJsonBtn: string;
+    insertSampleBtn: string;
+    jsonPlaceholder: string;
+    aiSourceLangLabel: string;
+    aiModelLabel: string;
+    aiUnavailableNote: string;
+    switchToJsonBtn: string;
+    prepareBtn: string;
+    preparingBtn: string;
+    segmentsTitle: string;
+    addSegmentBtn: string;
+    mixTitle: string;
+    mixKeepMusicTitle: string;
+    mixKeepMusicDesc: string;
+    mixPureVoiceTitle: string;
+    mixPureVoiceDesc: string;
+    mixCustomBgTitle: string;
+    mixCustomBgDesc: string;
+    musicVolLabel: string;
+    vocalSupLabel: string;
+    uploadBgBtn: string;
+    renderBtn: string;
+    renderingBtn: string;
+    resultTitle: string;
+    abOriginal: string;
+    abDubbed: string;
+    abPureVoice: string;
+    dlMixMp3: string;
+    dlMixWav: string;
+    dlVoiceMp3: string;
+    dlVoiceWav: string;
+    dlBgMp3: string;
+    dlSrt: string;
+    dlAss: string;
+    dlJson: string;
+    resetFileBtn: string;
+    cacheHitLabel: string;
+    readyToast: string;
+    completedToast: string;
+    noFileError: string;
+    noJsonError: string;
+  };
 }
 
 export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
@@ -385,6 +490,7 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
     views: {
       studio: 'ვიდეო სტუდია',
       audio_studio: 'აუდიო სტუდია',
+      voices: 'ჩემი ხმები',
       projects: 'პროექტების არქივი',
       channels: 'არხების იმპორტი',
       billing: 'ტარიფები და კვოტა',
@@ -439,9 +545,11 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       audioShort: 'აუდიო',
       projectsShort: 'არქივი',
       channelsShort: 'არხები',
+      voicesShort: 'ხმები',
       menuShort: 'მენიუ',
       videoStudio: 'ვიდეო სტუდია (MP4)',
       audioStudio: 'აუდიო სტუდია (JSON)',
+      myVoices: 'ჩემი ხმები',
       projectsArchive: 'პროექტების არქივი',
       channelsImport: 'არხების იმპორტი',
       billingQuota: 'ტარიფები და კვოტა',
@@ -563,6 +671,22 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       checkingServer: 'სერვერის შემოწმება...',
       switchToReadyJson: 'მზა JSON-ზე გადასვლა (უფასო)',
       insertSampleQuick: 'ნიმუშის ჩასმა',
+      uploadModeLabel: 'დიდი ფაილის ატვირთვის რეჟიმი',
+      uploadModeOriginal: 'ორიგინალი ხარისხი (ნაწილ-ნაწილ)',
+      uploadModeOriginalDesc: 'რეკომენდებული — 4 მბ ნაწილებით 500 მბ-მდე, ხარისხის დაკარგვის გარეშე.',
+      uploadModeCompress: 'შეკუმშვა ატვირთვამდე (ბრაუზერში)',
+      uploadModeCompressDesc: 'ამცირებს ვიდეოს ზომას (720p) ატვირთვამდე.',
+      compressSpeedNote: 'ბრაუზერული შეკუმშვა მუშაობს რეალურ დროში — უკეთესია მოკლე კლიპებისთვის.',
+      largeFileChunkNote: '30 მბ-ზე დიდი ფაილია — აიტვირთება 4 მბ ნაწილებით 413 შეცდომის გარეშე.',
+      compressingVideo: 'ვიდეოს შეკუმშვა ბრაუზერში...',
+      uploadingVideo: 'ვიდეოს ატვირთვა ნაწილ-ნაწილ...',
+      assemblingVideo: 'ფაილის აწყობა სერვერზე...',
+      uploadRetryBtn: 'თავიდან ცდა',
+      uploadCancelBtn: 'გაუქმება',
+      uploadCanceled: 'ატვირთვა გაუქმებულია.',
+      compressFallbackNote: 'შეკუმშვა ვერ შესრულდა ან ზომა არ შემცირდა — იტვირთება ორიგინალი ნაწილ-ნაწილ.',
+      compressSavedNote: 'შეკუმშულია',
+      switchToOriginalRetry: 'ორიგინალის ატვირთვა',
     },
     editor: {
       title: 'სინქრონიზაციის სტუდია და რედაქტორი',
@@ -605,6 +729,11 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       bgUploaded: 'ინსტრუმენტალი ატვირთულია',
       bgNotUploaded: 'ინსტრუმენტალი არ არის ატვირთული',
       uploadAudio: 'აუდიოს ატვირთვა',
+      bgUploading: 'ფონური აუდიო იტვირთება...',
+      bgAssembling: 'ფონური აუდიო ეწყობა სერვერზე...',
+      bgUploadCancel: 'გაუქმება',
+      bgUploadRetry: 'თავიდან ცდა',
+      bgUploadCanceled: 'ფონური აუდიოს ატვირთვა გაუქმდა.',
       replicateActive: 'Replicate AI Demucs აქტიურია სერვერზე (უსაფრთხო სერვერული გასაღებით).',
       replicateInactive: 'AI Demucs სერვერზე გამორთულია — ატვირთეთ ინსტრუმენტალი ან გამოიყენეთ უფასო FFmpeg ფილტრი.',
       bgVolumeLabel: 'ფონური მუსიკის ხმა',
@@ -618,6 +747,11 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       embedSubtitlesLabel: 'სუბტიტრების გენერაცია (WebVTT + .SRT)',
       renderBtn: 'გახმოვანება და MP4 აწყობა',
       renderingBtn: 'მიმდინარეობს გახმოვანება...',
+      masteringLabel: 'ხმის მასტერინგი (LUFS)',
+      masterBroadcast14: 'Broadcast · -14 LUFS (YouTube)',
+      masterReelsPunch: 'Reels / TikTok · -12.5 LUFS',
+      masterPodcastWarm: 'პოდკასტი · -16 LUFS თბილი',
+      masterRawNone: 'მასტერინგის გარეშე',
     },
     result: {
       title: 'მზა დუბლირებული ვიდეო და ფაილები',
@@ -643,6 +777,22 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       dlMp4NoSubs: 'ჩამოტვირთვა წარწერების გარეშე (.MP4)',
       dlMp4Preparing: 'სუბტიტრების ჩაშენება...',
       dlMp4SubsNote: 'გამორთვადი სუბტიტრების ტრეკით (mov_text) — მხარდაჭერილ პლეერებში ჩართვა/გამორთვა შესაძლებელია.',
+      dlMp4Burned: 'ვიდეოზე ჩაწერილი სუბტიტრებით (.MP4)',
+      dlMp4BurnedPreparing: 'იწერება სუბტიტრები ვიდეოზე...',
+      burnDesignerTitle: 'ჩაწერილი სუბტიტრის სტილი',
+      burnSizeLabel: 'ზომა',
+      burnSizeSmall: 'პატარა',
+      burnSizeMedium: 'საშუალო',
+      burnSizeLarge: 'დიდი',
+      burnPosLabel: 'პოზიცია',
+      burnPosBottom: 'ქვემოთ',
+      burnPosMiddle: 'ცენტრი',
+      burnPosTop: 'ზემოთ',
+      burnStyleLabel: 'სტილი',
+      burnStyleOutline: 'კონტური',
+      burnStyleBox: 'მუქი ფონი',
+      dlAss: 'სტილიზებული სუბტიტრები (.ASS)',
+      ttsCacheLabel: 'TTS ქეში',
       dlMp3: 'მხოლოდ გახმოვანების აუდიო (.MP3)',
       dlWav: 'უდანაკარგო აუდიო (.WAV)',
       dlBg: 'ამოღებული ფონური მუსიკა (.MP3)',
@@ -662,7 +812,7 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       projectTitlePlaceholder: 'პროექტის სათაური...',
       copyPrompt: 'Gemini-ს პრომპტი',
       promptCopied: 'დაკოპირდა',
-      uploadJson: 'ატვირთე .JSON',
+      uploadJson: 'ატვირთე .TXT / .JSON',
       sampleBtn: 'ნიმუში',
       timingSequential: 'მიმდევრობითი (პაუზებით)',
       timingTimecoded: 'ტაიმკოდებით (ზუსტი დრო)',
@@ -771,12 +921,74 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       reqRejectedMsg: 'მოთხოვნა უარყოფილია.',
       configSavedMsg: 'პლატფორმის პარამეტრები შენახულია.',
     },
+    audioDub: {
+      tabDubFile: 'აუდიო ფაილის დუბლირება',
+      tabFromJson: 'ტექსტი / JSON-იდან აუდიო',
+      title: 'აუდიო ფაილის დუბლირება სხვა ენაზე',
+      subtitle: 'ატვირთეთ პოდკასტი, ინტერვიუ ან ნებისმიერი აუდიო (500 MB-მდე), შეინარჩუნეთ ფონური მუსიკა ან მიიღეთ სუფთა ხმა.',
+      sourceStepTitle: '1. აუდიო წყარო და თარგმანის რეჟიმი',
+      dropHint: 'ჩააგდეთ აუდიო ფაილი აქ ან აირჩიეთ კომპიუტერიდან',
+      chooseAudioBtn: 'აუდიო ფაილის არჩევა',
+      formatsHint: 'MP3, WAV, M4A, FLAC, OGG, AAC · მაქს. 500 MB (ნაწილობრივი ატვირთვა)',
+      uploadingLabel: 'იტვირთება აუდიო...',
+      assemblingLabel: 'ფაილი ეწყობა სერვერზე...',
+      uploadReadyLabel: 'მზადაა დასამუშავებლად',
+      retryUploadBtn: 'თავიდან ცდა',
+      modeJsonTitle: 'მზა JSON (0 ₾ · უფასო)',
+      modeJsonDesc: 'Gemini ჩატში მომზადებული თარგმანი API გასაღების გარეშე',
+      modeAiTitle: 'AI ავტო-ტრანსკრიფცია',
+      modeAiDesc: 'Gemini ავტომატურად მოუსმენს აუდიოს და გადათარგმნის',
+      copyPromptBtn: 'პრომპტის კოპირება',
+      promptCopied: 'პრომპტი დაკოპირდა!',
+      uploadJsonBtn: 'JSON ატვირთვა',
+      insertSampleBtn: 'ნიმუში',
+      jsonPlaceholder: 'ჩასვით დროის კოდებიანი JSON თარგმანი Gemini-ს ჩატიდან...',
+      aiSourceLangLabel: 'წყაროს ენა',
+      aiModelLabel: 'AI მოდელი',
+      aiUnavailableNote: 'GEMINI_API_KEY ამ სერვერზე არ არის კონფიგურირებული. უფასო რეჟიმი „მზა JSON“ სრულად მუშაობს.',
+      switchToJsonBtn: 'მზა JSON-ზე გადასვლა',
+      prepareBtn: 'აუდიოს მომზადება და ანალიზი',
+      preparingBtn: 'მიმდინარეობს მომზადება...',
+      segmentsTitle: '2. რეპლიკების რედაქტორი და პერსონაჟების ხმები',
+      addSegmentBtn: 'ფრაზის დამატება',
+      mixTitle: '3. ფონური აუდიო და მასტერინგი',
+      mixKeepMusicTitle: 'ორიგინალი მუსიკის შენარჩუნება',
+      mixKeepMusicDesc: 'FFmpeg ვოკალის ჩახშობა + Sidechain ducking',
+      mixPureVoiceTitle: 'მხოლოდ სუფთა ხმა',
+      mixPureVoiceDesc: 'ორიგინალი აუდიო სრულად ჩანაცვლდება დუბლირებით',
+      mixCustomBgTitle: 'ჩემი ფონური მუსიკა',
+      mixCustomBgDesc: 'ატვირთეთ სუფთა ინსტრუმენტალი (MP3/WAV)',
+      musicVolLabel: 'ფონური მუსიკის ხმა',
+      vocalSupLabel: 'ვოკალის ჩახშობის ძალა',
+      uploadBgBtn: 'ინსტრუმენტალის ატვირთვა',
+      renderBtn: 'აუდიოს დუბლირების დაწყება',
+      renderingBtn: 'მიმდინარეობს დუბლირება...',
+      resultTitle: 'დუბლირებული აუდიო მზადაა',
+      abOriginal: 'ორიგინალი (A)',
+      abDubbed: 'დუბლირებული მასტერი (B)',
+      abPureVoice: 'სუფთა ხმა',
+      dlMixMp3: 'მასტერი MP3 (მიქსი)',
+      dlMixWav: 'მასტერი WAV (მიქსი)',
+      dlVoiceMp3: 'სუფთა ხმა MP3',
+      dlVoiceWav: 'სუფთა ხმა WAV',
+      dlBgMp3: 'ფონური მუსიკა MP3',
+      dlSrt: 'SRT სუბტიტრები',
+      dlAss: 'ASS სუბტიტრები',
+      dlJson: 'Sync JSON',
+      resetFileBtn: 'ახალი აუდიო',
+      cacheHitLabel: 'TTS ქეში',
+      readyToast: 'აუდიო გაანალიზდა — შეგიძლიათ შეცვალოთ ფრაზები და დაიწყოთ დუბლირება.',
+      completedToast: 'დუბლირებული აუდიო წარმატებით შეიქმნა!',
+      noFileError: 'გთხოვთ ჯერ ატვირთოთ აუდიო ფაილი.',
+      noJsonError: 'ჩასვით მზა JSON თარგმანი ან აირჩიეთ AI რეჟიმი.',
+    },
   },
   en: {
     brandSub: 'Dubbing Studio',
     views: {
       studio: 'Video Studio',
       audio_studio: 'Audio Studio',
+      voices: 'My Voices',
       projects: 'Projects Archive',
       channels: 'Channel Importer',
       billing: 'Plans & Quota',
@@ -831,9 +1043,11 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       audioShort: 'Audio',
       projectsShort: 'Archive',
       channelsShort: 'Channels',
+      voicesShort: 'Voices',
       menuShort: 'Menu',
       videoStudio: 'Video Studio (MP4)',
       audioStudio: 'Audio Studio (JSON)',
+      myVoices: 'My Voices',
       projectsArchive: 'Projects Archive',
       channelsImport: 'Channel Importer',
       billingQuota: 'Plans & Quota',
@@ -955,6 +1169,22 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       checkingServer: 'Checking server...',
       switchToReadyJson: 'Switch to Ready JSON (Free)',
       insertSampleQuick: 'Insert Sample',
+      uploadModeLabel: 'Upload mode',
+      uploadModeOriginal: 'Original quality (chunked)',
+      uploadModeOriginalDesc: 'Recommended — lossless 4 MB chunks up to 500 MB.',
+      uploadModeCompress: 'Compress before upload (browser)',
+      uploadModeCompressDesc: 'Shrinks video size (720p) before uploading.',
+      compressSpeedNote: 'Browser compression runs in real time — best for shorter clips.',
+      largeFileChunkNote: 'File exceeds 30 MB — uploaded in 4 MB chunks to avoid 413 errors.',
+      compressingVideo: 'Compressing video in browser...',
+      uploadingVideo: 'Uploading video in chunks...',
+      assemblingVideo: 'Assembling file on server...',
+      uploadRetryBtn: 'Retry',
+      uploadCancelBtn: 'Cancel',
+      uploadCanceled: 'Upload canceled.',
+      compressFallbackNote: 'Compression skipped or not smaller — uploading original in chunks.',
+      compressSavedNote: 'Compressed',
+      switchToOriginalRetry: 'Upload original',
     },
     editor: {
       title: 'Sync Studio & Segment Editor',
@@ -997,6 +1227,11 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       bgUploaded: 'Instrumental uploaded',
       bgNotUploaded: 'No instrumental uploaded yet',
       uploadAudio: 'Upload Audio',
+      bgUploading: 'Uploading background audio...',
+      bgAssembling: 'Assembling audio on server...',
+      bgUploadCancel: 'Cancel',
+      bgUploadRetry: 'Retry',
+      bgUploadCanceled: 'Background audio upload canceled.',
       replicateActive: 'Replicate AI Demucs is active on the server (using secure server credentials).',
       replicateInactive: 'AI Demucs is not enabled on the server — upload an instrumental or use the free FFmpeg filter.',
       bgVolumeLabel: 'Background Music Level',
@@ -1010,6 +1245,11 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       embedSubtitlesLabel: 'Generate Subtitles (WebVTT + .SRT)',
       renderBtn: 'Dub & Master Final MP4',
       renderingBtn: 'Mastering Audio & Video...',
+      masteringLabel: 'Audio Mastering (LUFS)',
+      masterBroadcast14: 'Broadcast · -14 LUFS (YouTube)',
+      masterReelsPunch: 'Reels / TikTok · -12.5 LUFS',
+      masterPodcastWarm: 'Podcast · -16 LUFS Warm',
+      masterRawNone: 'Bypass Mastering',
     },
     result: {
       title: 'Master Dubbed Video & Export Files',
@@ -1035,6 +1275,22 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       dlMp4NoSubs: 'Download without Subtitles (.MP4)',
       dlMp4Preparing: 'Embedding subtitles...',
       dlMp4SubsNote: 'Includes a toggleable mov_text subtitle track that can be turned on or off in supported players.',
+      dlMp4Burned: 'Download with Burned-in Subtitles (.MP4)',
+      dlMp4BurnedPreparing: 'Burning styled subtitles into video...',
+      burnDesignerTitle: 'Burn-in Subtitle Style',
+      burnSizeLabel: 'Size',
+      burnSizeSmall: 'Small',
+      burnSizeMedium: 'Medium',
+      burnSizeLarge: 'Large',
+      burnPosLabel: 'Position',
+      burnPosBottom: 'Bottom',
+      burnPosMiddle: 'Center',
+      burnPosTop: 'Top',
+      burnStyleLabel: 'Style',
+      burnStyleOutline: 'Outline',
+      burnStyleBox: 'Dark Box',
+      dlAss: 'Styled Subtitles (.ASS)',
+      ttsCacheLabel: 'TTS Cache',
       dlMp3: 'Dubbed Voice Only (.MP3)',
       dlWav: 'Lossless Voice Master (.WAV)',
       dlBg: 'Extracted Background Music (.MP3)',
@@ -1054,7 +1310,7 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       projectTitlePlaceholder: 'Project title...',
       copyPrompt: 'Gemini Prompt',
       promptCopied: 'Copied',
-      uploadJson: 'Upload .JSON',
+      uploadJson: 'Upload .TXT / .JSON',
       sampleBtn: 'Sample',
       timingSequential: 'Sequential (with pauses)',
       timingTimecoded: 'Timecoded (exact timestamps)',
@@ -1163,12 +1419,74 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       reqRejectedMsg: 'Request rejected.',
       configSavedMsg: 'Platform settings saved.',
     },
+    audioDub: {
+      tabDubFile: 'Dub Audio File',
+      tabFromJson: 'Text / JSON to Audio',
+      title: 'Dub Audio File to Another Language',
+      subtitle: 'Upload a podcast, interview, or any audio track (up to 500 MB), preserve background music, or export pure dubbed voice.',
+      sourceStepTitle: '1. Audio Source & Translation Mode',
+      dropHint: 'Drop an audio file here or browse from your device',
+      chooseAudioBtn: 'Choose Audio File',
+      formatsHint: 'MP3, WAV, M4A, FLAC, OGG, AAC · max 500 MB (chunked upload)',
+      uploadingLabel: 'Uploading audio...',
+      assemblingLabel: 'Assembling file on server...',
+      uploadReadyLabel: 'Ready to process',
+      retryUploadBtn: 'Retry Upload',
+      modeJsonTitle: 'Ready JSON (Free)',
+      modeJsonDesc: 'Paste translation prepared in Gemini chat without an API key',
+      modeAiTitle: 'AI Auto-Transcribe',
+      modeAiDesc: 'Gemini listens to your audio and translates automatically',
+      copyPromptBtn: 'Copy Prompt',
+      promptCopied: 'Prompt copied!',
+      uploadJsonBtn: 'Upload JSON',
+      insertSampleBtn: 'Sample',
+      jsonPlaceholder: 'Paste timecoded JSON translation from Gemini chat...',
+      aiSourceLangLabel: 'Source Language',
+      aiModelLabel: 'AI Model',
+      aiUnavailableNote: 'GEMINI_API_KEY is not configured on this server. The free Ready JSON mode works fully.',
+      switchToJsonBtn: 'Switch to Ready JSON',
+      prepareBtn: 'Prepare & Analyze Audio',
+      preparingBtn: 'Preparing audio...',
+      segmentsTitle: '2. Segments Editor & Speaker Voices',
+      addSegmentBtn: 'Add Segment',
+      mixTitle: '3. Background Audio & Mastering',
+      mixKeepMusicTitle: 'Keep Original Music',
+      mixKeepMusicDesc: 'FFmpeg vocal suppression + Sidechain ducking',
+      mixPureVoiceTitle: 'Pure Dubbed Voice',
+      mixPureVoiceDesc: 'Replace original audio completely with clean dubbed speech',
+      mixCustomBgTitle: 'Custom Background Music',
+      mixCustomBgDesc: 'Upload your own clean instrumental (MP3/WAV)',
+      musicVolLabel: 'Background Volume',
+      vocalSupLabel: 'Vocal Suppression',
+      uploadBgBtn: 'Upload Instrumental',
+      renderBtn: 'Start Audio Dubbing',
+      renderingBtn: 'Rendering dub...',
+      resultTitle: 'Dubbed Audio Ready',
+      abOriginal: 'Original (A)',
+      abDubbed: 'Dubbed Master (B)',
+      abPureVoice: 'Pure Voice',
+      dlMixMp3: 'Master MP3 (Mix)',
+      dlMixWav: 'Master WAV (Mix)',
+      dlVoiceMp3: 'Pure Voice MP3',
+      dlVoiceWav: 'Pure Voice WAV',
+      dlBgMp3: 'Background MP3',
+      dlSrt: 'SRT Subtitles',
+      dlAss: 'ASS Subtitles',
+      dlJson: 'Sync JSON',
+      resetFileBtn: 'New Audio',
+      cacheHitLabel: 'TTS cache',
+      readyToast: 'Audio analyzed — review segments and start dubbing.',
+      completedToast: 'Dubbed audio created successfully!',
+      noFileError: 'Please upload an audio file first.',
+      noJsonError: 'Paste Ready JSON translation or switch to AI mode.',
+    },
   },
   ru: {
     brandSub: 'Студия дубляжа',
     views: {
       studio: 'Видео студия',
       audio_studio: 'Аудио студия',
+      voices: 'Мои голоса',
       projects: 'Архив проектов',
       channels: 'Импорт каналов',
       billing: 'Тарифы и квота',
@@ -1223,9 +1541,11 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       audioShort: 'Аудио',
       projectsShort: 'Архив',
       channelsShort: 'Каналы',
+      voicesShort: 'Голоса',
       menuShort: 'Меню',
       videoStudio: 'Видео студия (MP4)',
       audioStudio: 'Аудио студия (JSON)',
+      myVoices: 'Мои голоса',
       projectsArchive: 'Архив проектов',
       channelsImport: 'Импорт каналов',
       billingQuota: 'Тарифы и квота',
@@ -1347,6 +1667,22 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       checkingServer: 'Проверка сервера...',
       switchToReadyJson: 'Перейти на «Готовый JSON»',
       insertSampleQuick: 'Вставить пример',
+      uploadModeLabel: 'Режим загрузки файла',
+      uploadModeOriginal: 'Оригинальное качество (частями)',
+      uploadModeOriginalDesc: 'Рекомендуется — загрузка частями по 4 МБ до 500 МБ без потерь.',
+      uploadModeCompress: 'Сжать перед загрузкой (в браузере)',
+      uploadModeCompressDesc: 'Уменьшает размер видео (720p) перед отправкой.',
+      compressSpeedNote: 'Сжатие в браузере идёт в реальном времени — лучше для коротких роликов.',
+      largeFileChunkNote: 'Файл больше 30 МБ — загружается частями по 4 МБ без ошибки 413.',
+      compressingVideo: 'Сжатие видео в браузере...',
+      uploadingVideo: 'Загрузка видео частями...',
+      assemblingVideo: 'Сборка файла на сервере...',
+      uploadRetryBtn: 'Повторить',
+      uploadCancelBtn: 'Отмена',
+      uploadCanceled: 'Загрузка отменена.',
+      compressFallbackNote: 'Сжатие не уменьшило размер — загружается оригинал частями.',
+      compressSavedNote: 'Сжато',
+      switchToOriginalRetry: 'Загрузить оригинал',
     },
     editor: {
       title: 'Студия синхронизации и редактор',
@@ -1389,6 +1725,11 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       bgUploaded: 'Инструментал загружен',
       bgNotUploaded: 'Инструментал не загружен',
       uploadAudio: 'Загрузить аудио',
+      bgUploading: 'Загрузка фонового аудио...',
+      bgAssembling: 'Сборка аудио на сервере...',
+      bgUploadCancel: 'Отмена',
+      bgUploadRetry: 'Повторить',
+      bgUploadCanceled: 'Загрузка фонового аудио отменена.',
       replicateActive: 'Replicate AI Demucs активен на сервере (защищённый серверный ключ).',
       replicateInactive: 'AI Demucs не настроен на сервере — загрузите инструментал или выберите бесплатный FFmpeg.',
       bgVolumeLabel: 'Громкость фоновой музыки',
@@ -1402,6 +1743,11 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       embedSubtitlesLabel: 'Создать субтитры (WebVTT + .SRT)',
       renderBtn: 'Озвучить и собрать MP4',
       renderingBtn: 'Идёт озвучка и сборка...',
+      masteringLabel: 'Мастеринг звука (LUFS)',
+      masterBroadcast14: 'Broadcast · -14 LUFS (YouTube)',
+      masterReelsPunch: 'Reels / TikTok · -12.5 LUFS',
+      masterPodcastWarm: 'Подкаст · -16 LUFS тёплый',
+      masterRawNone: 'Без мастеринга',
     },
     result: {
       title: 'Готовое дублированное видео и файлы',
@@ -1427,6 +1773,22 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       dlMp4NoSubs: 'Скачать без субтитров (.MP4)',
       dlMp4Preparing: 'Встраивание субтитров...',
       dlMp4SubsNote: 'Встроенная отключаемая дорожка субтитров (mov_text) — можно включать и выключать в плеерах.',
+      dlMp4Burned: 'С вшитыми субтитрами (.MP4)',
+      dlMp4BurnedPreparing: 'Вшивание субтитров в видео...',
+      burnDesignerTitle: 'Стиль вшитых субтитров',
+      burnSizeLabel: 'Размер',
+      burnSizeSmall: 'Малый',
+      burnSizeMedium: 'Средний',
+      burnSizeLarge: 'Крупный',
+      burnPosLabel: 'Позиция',
+      burnPosBottom: 'Снизу',
+      burnPosMiddle: 'Центр',
+      burnPosTop: 'Сверху',
+      burnStyleLabel: 'Стиль',
+      burnStyleOutline: 'Контур',
+      burnStyleBox: 'Тёмный фон',
+      dlAss: 'Стилизованные субтитры (.ASS)',
+      ttsCacheLabel: 'TTS кэш',
       dlMp3: 'Только дорожка озвучки (.MP3)',
       dlWav: 'Аудио без потерь (.WAV)',
       dlBg: 'Извлечённая фоновая музыка (.MP3)',
@@ -1446,7 +1808,7 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       projectTitlePlaceholder: 'Название проекта...',
       copyPrompt: 'Промпт Gemini',
       promptCopied: 'Скопировано',
-      uploadJson: 'Загрузить .JSON',
+      uploadJson: 'Загрузить .TXT / .JSON',
       sampleBtn: 'Пример',
       timingSequential: 'Последовательно (с паузами)',
       timingTimecoded: 'По таймкодам (точное время)',
@@ -1554,6 +1916,67 @@ export const UI_TRANSLATIONS: Record<UiLanguageCode, UiDictionary> = {
       reqApprovedMsg: 'Запрос одобрен, тариф активирован.',
       reqRejectedMsg: 'Запрос отклонён.',
       configSavedMsg: 'Параметры платформы сохранены.',
+    },
+    audioDub: {
+      tabDubFile: 'Дубляж аудиофайла',
+      tabFromJson: 'Текст / JSON в аудио',
+      title: 'Дубляж аудиофайла на другой язык',
+      subtitle: 'Загрузите подкаст, интервью или любое аудио (до 500 МБ), сохраните фоновую музыку или экспортируйте чистый голос.',
+      sourceStepTitle: '1. Аудиофайл и режим перевода',
+      dropHint: 'Перетащите аудиофайл сюда или выберите на устройстве',
+      chooseAudioBtn: 'Выбрать аудиофайл',
+      formatsHint: 'MP3, WAV, M4A, FLAC, OGG, AAC · макс. 500 МБ (по частям)',
+      uploadingLabel: 'Загрузка аудио...',
+      assemblingLabel: 'Сборка файла на сервере...',
+      uploadReadyLabel: 'Готово к обработке',
+      retryUploadBtn: 'Повторить',
+      modeJsonTitle: 'Готовый JSON (Бесплатно)',
+      modeJsonDesc: 'Перевод из чата Gemini без API-ключа',
+      modeAiTitle: 'AI авто-транскрибация',
+      modeAiDesc: 'Gemini прослушает аудио и переведёт автоматически',
+      copyPromptBtn: 'Копировать промпт',
+      promptCopied: 'Промпт скопирован!',
+      uploadJsonBtn: 'Загрузить JSON',
+      insertSampleBtn: 'Пример',
+      jsonPlaceholder: 'Вставьте JSON-перевод с таймкодами из чата Gemini...',
+      aiSourceLangLabel: 'Исходный язык',
+      aiModelLabel: 'AI модель',
+      aiUnavailableNote: 'GEMINI_API_KEY не настроен на сервере. Бесплатный режим «Готовый JSON» полностью работает.',
+      switchToJsonBtn: 'Перейти к JSON',
+      prepareBtn: 'Подготовить и проанализировать',
+      preparingBtn: 'Подготовка аудио...',
+      segmentsTitle: '2. Редактор реплик и голоса дикторов',
+      addSegmentBtn: 'Добавить реплику',
+      mixTitle: '3. Фоновая музыка и мастеринг',
+      mixKeepMusicTitle: 'Сохранить оригинал музыки',
+      mixKeepMusicDesc: 'Подавление вокала FFmpeg + Sidechain ducking',
+      mixPureVoiceTitle: 'Только чистый голос',
+      mixPureVoiceDesc: 'Полная замена оригинала на дубляж',
+      mixCustomBgTitle: 'Свой фон / минус',
+      mixCustomBgDesc: 'Загрузите чистый инструментал (MP3/WAV)',
+      musicVolLabel: 'Громкость фона',
+      vocalSupLabel: 'Подавление вокала',
+      uploadBgBtn: 'Загрузить минус',
+      renderBtn: 'Начать дубляж аудио',
+      renderingBtn: 'Выполняется дубляж...',
+      resultTitle: 'Дублированное аудио готово',
+      abOriginal: 'Оригинал (A)',
+      abDubbed: 'Мастер-дубляж (B)',
+      abPureVoice: 'Чистый голос',
+      dlMixMp3: 'Мастер MP3 (микс)',
+      dlMixWav: 'Мастер WAV (микс)',
+      dlVoiceMp3: 'Чистый голос MP3',
+      dlVoiceWav: 'Чистый голос WAV',
+      dlBgMp3: 'Фоновая музыка MP3',
+      dlSrt: 'Субтитры SRT',
+      dlAss: 'Субтитры ASS',
+      dlJson: 'Sync JSON',
+      resetFileBtn: 'Новое аудио',
+      cacheHitLabel: 'TTS кэш',
+      readyToast: 'Аудио готово — проверьте реплики и запустите дубляж.',
+      completedToast: 'Дублированное аудио успешно создано!',
+      noFileError: 'Сначала загрузите аудиофайл.',
+      noJsonError: 'Вставьте готовый JSON-перевод или выберите режим AI.',
     },
   },
 };

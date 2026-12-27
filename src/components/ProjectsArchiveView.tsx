@@ -128,7 +128,7 @@ export function ProjectsArchiveView({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t.projects.searchPlaceholder}
-                className="studio-inset w-full rounded-lg py-1.5 pl-8 pr-3 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#d4a853]/60 focus:outline-none"
+                className="studio-inset w-full rounded-lg py-1.5 pl-8 pr-3 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
               />
             </div>
 
@@ -147,7 +147,7 @@ export function ProjectsArchiveView({
                   onClick={() => setStatusFilter(tab.id)}
                   className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
                     statusFilter === tab.id
-                      ? 'border-[#d4a853]/40 bg-[#d4a853]/15 text-[#7c5310] dark:text-[#f4d794]'
+                      ? 'border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 text-slate-900 dark:text-slate-100'
                       : 'border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#080b12] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
@@ -220,7 +220,7 @@ export function ProjectsArchiveView({
                           proj.status === 'completed'
                             ? 'text-emerald-700 dark:text-emerald-400'
                             : proj.status === 'ready'
-                              ? 'text-[#9a6b15] dark:text-[#e8c474]'
+                              ? 'text-slate-900 dark:text-slate-100'
                               : 'text-slate-600 dark:text-slate-400'
                         }`}
                       >
@@ -241,7 +241,7 @@ export function ProjectsArchiveView({
                       <span aria-hidden="true">·</span>
                       <span className="inline-flex items-center gap-1">
                         {proj.storageOrigin === 'cloud' ? (
-                          <Cloud className="h-3 w-3 text-[#9a6b15] dark:text-[#e8c474]" />
+                          <Cloud className="h-3 w-3 text-slate-900 dark:text-slate-100" />
                         ) : (
                           <HardDrive className="h-3 w-3 text-slate-600 dark:text-slate-400" />
                         )}
@@ -258,7 +258,7 @@ export function ProjectsArchiveView({
                     <button
                       type="button"
                       onClick={() => onOpenProject(proj)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#d4a853]/35 bg-[#d4a853]/12 px-3 py-1.5 text-xs font-medium text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 px-3 py-1.5 text-xs font-medium text-slate-900 dark:text-slate-100 hover:bg-[#d4a853]/12 transition-colors cursor-pointer"
                     >
                       <span>{t.common.open}</span>
                       <ArrowUpRight className="h-3.5 w-3.5" />

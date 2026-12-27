@@ -135,7 +135,7 @@ export function ChannelImporterView({
               onChange={(e) => setChannelUrl(e.target.value)}
               placeholder={t.channels.urlPlaceholder}
               disabled={inspecting}
-              className="studio-inset w-full rounded-xl py-2.5 pl-10 pr-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-600 focus:border-[#d4a853]/60 focus:outline-none"
+              className="studio-inset w-full rounded-xl py-2.5 pl-10 pr-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-600 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
             />
           </div>
           <button
@@ -195,7 +195,7 @@ export function ChannelImporterView({
                   value={filterText}
                   onChange={(e) => setFilterText(e.target.value)}
                   placeholder={t.channels.filterPlaceholder}
-                  className="studio-inset w-full rounded-lg py-1.5 pl-8 pr-2.5 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#d4a853]/60 focus:outline-none"
+                  className="studio-inset w-full rounded-lg py-1.5 pl-8 pr-2.5 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
                 />
               </div>
 
@@ -204,7 +204,7 @@ export function ChannelImporterView({
                   type="button"
                   disabled={saving || isAlreadySaved}
                   onClick={() => void handleBookmarkCurrent()}
-                  className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-[#d4a853]/35 bg-[#d4a853]/12 px-3 py-1.5 text-xs font-medium text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                  className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 px-3 py-1.5 text-xs font-medium text-slate-900 dark:text-slate-100 hover:bg-[#d4a853]/12 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
                 >
                   <Bookmark className="h-3.5 w-3.5 shrink-0" />
                   <span>{isAlreadySaved ? t.channels.savedBadge : t.channels.saveChannelBtn}</span>
@@ -261,7 +261,7 @@ export function ChannelImporterView({
                   <button
                     type="button"
                     onClick={() => onOpenVideoInStudio(video.url, video.title)}
-                    className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl border border-[#d4a853]/35 bg-[#d4a853]/10 px-3.5 py-2 text-xs font-semibold text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors cursor-pointer sm:shrink-0"
+                    className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 px-3.5 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100 hover:bg-[#d4a853]/12 transition-colors cursor-pointer sm:shrink-0"
                   >
                     <span>{t.channels.openInStudio}</span>
                     <ArrowUpRight className="h-3.5 w-3.5" />
@@ -318,7 +318,7 @@ export function ChannelImporterView({
                   <button
                     type="button"
                     onClick={() => void runInspect(ch.url)}
-                    className="rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-[#d4a853]/45 hover:text-[#7c5310] dark:hover:text-[#f4d794] transition-colors cursor-pointer"
+                    className="rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-slate-900 dark:text-slate-100 transition-colors cursor-pointer"
                   >
                     {t.channels.viewVideosBtn}
                   </button>

@@ -16,9 +16,13 @@ import {
   Trash2,
   Upload,
   Wand2,
+  X,
+  RotateCcw,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { getTargetLangDisplayName, getUiText } from '../i18n/translations';
+import { isBrowserCompressionSupported } from '../utils/videoCompressor';
+import type { ClientUploadState } from '../utils/safeFetch';
 import {
   SAMPLE_SEGMENTS_JSON,
   TARGET_LANGUAGES,
@@ -48,8 +52,12 @@ interface StepSourceCardProps {
     sourceLang: string;
     targetLang: TargetLanguageCode;
     model: string;
+    compressBeforeUpload?: boolean;
   }) => Promise<void>;
   submitError: string | null;
+  videoUploadState?: ClientUploadState;
+  onCancelVideoUpload?: () => void;
+  onRetryVideoUpload?: (forceOriginal?: boolean) => void;
   targetLang: TargetLanguageCode;
   onChangeTargetLang: (lang: TargetLanguageCode) => void;
   uiLang: UiLanguageCode;
@@ -57,6 +65,7 @@ interface StepSourceCardProps {
   externalJson?: string;
   externalPrefillKey?: number;
   onOpenAudioStudio?: (currentJson: string) => void;
+  onVideoFilePicked?: (file: File | null) => void;
 }
 
 const SOURCE_LANGUAGES = [
@@ -110,6 +119,9 @@ export function StepSourceCard({
   onToggleAutoRender,
   onSubmitPrepare,
   submitError,
+  videoUploadState,
+  onCancelVideoUpload,
+  onRetryVideoUpload,
   targetLang,
   onChangeTargetLang,
   uiLang,
@@ -117,12 +129,14 @@ export function StepSourceCard({
   externalJson,
   externalPrefillKey,
   onOpenAudioStudio,
+  onVideoFilePicked,
 }: StepSourceCardProps) {
   const t = getUiText(uiLang);
   const targetLangSpec = getTargetLanguageSpec(targetLang);
   const [mode, setMode] = useState<PrepareMode>('json_direct');
   const [url, setUrl] = useState('');
   const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [compressBeforeUpload, setCompressBeforeUpload] = useState(false);
   const [cookiesFile, setCookiesFile] = useState<File | null>(null);
   const [showCookies, setShowCookies] = useState(false);
   const [segmentsJson, setSegmentsJson] = useState('');
@@ -130,6 +144,11 @@ export function StepSourceCard({
   const [model, setModel] = useState('gemini-helium');
   const [isDragging, setIsDragging] = useState(false);
   const [promptCopied, setPromptCopied] = useState(false);
+  const compressionSupported = useMemo(() => isBrowserCompressionSupported(), []);
+
+  useEffect(() => {
+    onVideoFilePicked?.(videoFile);
+  }, [videoFile, onVideoFilePicked]);
 
   useEffect(() => {
     if (!externalPrefillKey) return;
@@ -188,6 +207,7 @@ export function StepSourceCard({
       sourceLang,
       targetLang,
       model,
+      compressBeforeUpload: Boolean(videoFile && compressBeforeUpload && compressionSupported),
     });
   };
 
@@ -215,7 +235,7 @@ export function StepSourceCard({
           aria-expanded={isOpen}
           className="flex flex-1 min-w-0 items-start gap-3 text-left cursor-pointer group"
         >
-          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-900/10 dark:border-white/[0.09] bg-slate-100 dark:bg-[#080b12] font-mono text-xs font-semibold text-[#9a6b15] dark:text-[#e8c474] group-hover:border-[#d4a853]/50 transition-colors">
+          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-900/10 dark:border-white/[0.09] bg-slate-100 dark:bg-[#080b12] font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 group-hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 transition-colors">
             01
           </span>
           <div className="min-w-0">
@@ -247,7 +267,7 @@ export function StepSourceCard({
           {/* Responsive Mode Switcher Bar + Target Dubbing Language Selector */}
           <div className="border-b border-slate-900/10 dark:border-white/[0.06] bg-slate-100/70 dark:bg-[#090d16]/80 px-4 py-3 sm:px-6 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
             <div
-              className="grid w-full grid-cols-1 gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/[0.07] bg-white/90 dark:bg-[#07090e] p-1 sm:inline-flex sm:w-auto sm:flex-wrap"
+              className="grid w-full grid-cols-1 gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/[0.07] bg-white/90 dark:bg-[#080b12] p-1 sm:inline-flex sm:w-auto sm:flex-wrap"
               role="tablist"
               aria-label={t.source.title}
             >
@@ -258,7 +278,7 @@ export function StepSourceCard({
                 onClick={() => setMode('json_direct')}
                 className={`flex min-w-0 w-full sm:w-auto items-center justify-center sm:justify-start gap-2 rounded-lg px-3.5 py-2 text-xs font-medium leading-snug text-center sm:text-left transition-all cursor-pointer ${
                   mode === 'json_direct'
-                    ? 'bg-gradient-to-b from-[#d4a853]/25 to-[#d4a853]/12 text-[#7c5310] dark:text-[#f4d794] border border-[#b0822a]/40 dark:border-[#d4a853]/35 shadow-sm'
+                    ? 'bg-gradient-to-b from-zinc-200 to-zinc-100 dark:from-zinc-800 dark:to-zinc-900 text-slate-900 dark:text-slate-100 border border-[#b8862d]/40 dark:border-[#d4a853]/35 shadow-sm'
                     : 'border border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
@@ -297,7 +317,7 @@ export function StepSourceCard({
                 htmlFor="video-target-lang-select"
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300"
               >
-                <Languages className="h-3.5 w-3.5 text-[#9a6b15] dark:text-[#e8c474] shrink-0" />
+                <Languages className="h-3.5 w-3.5 text-slate-900 dark:text-slate-100 shrink-0" />
                 <span>{t.dubbing.targetLangLabel}:</span>
               </label>
               <select
@@ -305,7 +325,7 @@ export function StepSourceCard({
                 value={targetLang}
                 onChange={(e) => onChangeTargetLang(e.target.value as TargetLanguageCode)}
                 disabled={isBusy}
-                className="studio-inset min-w-0 w-full sm:w-auto max-w-full rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none cursor-pointer"
+                className="studio-inset min-w-0 w-full sm:w-auto max-w-full rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none cursor-pointer"
               >
                 {TARGET_LANGUAGES.map((lang) => (
                   <option key={lang.code} value={lang.code}>
@@ -336,7 +356,7 @@ export function StepSourceCard({
                     onChange={(e) => setUrl(e.target.value)}
                     placeholder={t.source.videoUrlPlaceholder}
                     disabled={isBusy}
-                    className="studio-inset w-full rounded-xl py-2.5 pl-10 pr-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-600 focus:border-[#d4a853]/60 focus:outline-none disabled:opacity-60"
+                    className="studio-inset w-full rounded-xl py-2.5 pl-10 pr-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-600 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none disabled:opacity-60"
                   />
                 </div>
               </div>
@@ -366,10 +386,10 @@ export function StepSourceCard({
                 }}
                 className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-4 py-7 text-center transition-all ${
                   isDragging
-                    ? 'border-[#d4a853] bg-[#d4a853]/12'
+                    ? 'border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12'
                     : videoFile
                       ? 'border-emerald-500/45 bg-emerald-500/[0.08] dark:bg-emerald-500/[0.06]'
-                      : 'border-slate-900/15 dark:border-white/[0.12] bg-slate-100/70 dark:bg-[#080b12]/80 hover:border-[#b0822a]/50 dark:hover:border-[#d4a853]/45 hover:bg-slate-100 dark:hover:bg-[#0b101b]'
+                      : 'border-slate-900/15 dark:border-white/[0.12] bg-slate-100/70 dark:bg-[#080b12]/80 hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 dark:hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 hover:bg-slate-100 dark:hover:bg-[#0b101b]'
                 }`}
               >
                 <input
@@ -412,7 +432,7 @@ export function StepSourceCard({
                   </div>
                 ) : (
                   <>
-                    <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#101522] text-[#9a6b15] dark:text-[#e8c474] shadow-sm">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#101522] text-slate-900 dark:text-slate-100 shadow-sm">
                       <Upload className="h-5 w-5" />
                     </div>
                     <p className="mt-3 text-sm font-medium text-slate-900 dark:text-slate-100">
@@ -424,6 +444,68 @@ export function StepSourceCard({
                   </>
                 )}
               </div>
+
+              {/* Upload Mode Selector (Lossless Chunked vs Optional Browser Compression) */}
+              {videoFile && (
+                <div className="rounded-xl border border-slate-900/10 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#080c15] p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                      {t.source.uploadModeLabel}
+                    </span>
+                    {videoFile.size > 30 * 1024 * 1024 && (
+                      <span className="font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        4 MB × {Math.ceil(videoFile.size / (4 * 1024 * 1024))}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => setCompressBeforeUpload(false)}
+                      className={`flex flex-col items-start rounded-lg border px-3 py-2 text-left transition-all cursor-pointer disabled:opacity-60 ${
+                        !compressBeforeUpload
+                          ? 'border-emerald-600/45 dark:border-emerald-500/45 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
+                          : 'border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#0c111d] text-slate-700 dark:text-slate-300 hover:border-slate-900/25 dark:hover:border-white/20'
+                      }`}
+                    >
+                      <span className="text-xs font-semibold">{t.source.uploadModeOriginal}</span>
+                      <span className="mt-0.5 text-[11px] leading-snug text-slate-600 dark:text-slate-400">
+                        {t.source.uploadModeOriginalDesc}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isBusy || !compressionSupported}
+                      onClick={() => setCompressBeforeUpload(true)}
+                      className={`flex flex-col items-start rounded-lg border px-3 py-2 text-left transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
+                        compressBeforeUpload
+                          ? 'border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 text-slate-900 dark:text-slate-100'
+                          : 'border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#0c111d] text-slate-700 dark:text-slate-300 hover:border-slate-900/25 dark:hover:border-white/20'
+                      }`}
+                    >
+                      <span className="text-xs font-semibold">{t.source.uploadModeCompress}</span>
+                      <span className="mt-0.5 text-[11px] leading-snug text-slate-600 dark:text-slate-400">
+                        {t.source.uploadModeCompressDesc}
+                      </span>
+                    </button>
+                  </div>
+
+                  {compressBeforeUpload ? (
+                    <p className="text-[11px] leading-snug text-amber-800 dark:text-amber-200/90">
+                      {t.source.compressSpeedNote}
+                    </p>
+                  ) : (
+                    videoFile.size > 30 * 1024 * 1024 && (
+                      <p className="text-[11px] leading-snug text-emerald-800 dark:text-emerald-300/90">
+                        {t.source.largeFileChunkNote}
+                      </p>
+                    )
+                  )}
+                </div>
+              )}
 
               {/* Optional cookies.txt */}
               <div className="border-t border-slate-900/10 dark:border-white/[0.07] pt-3">
@@ -495,7 +577,7 @@ export function StepSourceCard({
                           className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                             promptCopied
                               ? 'border-emerald-600/40 dark:border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
-                              : 'border-[#b0822a]/35 dark:border-[#d4a853]/30 bg-[#d4a853]/15 dark:bg-[#d4a853]/10 text-[#7c5310] dark:text-[#f0ce82] hover:bg-[#d4a853]/25 dark:hover:bg-[#d4a853]/20'
+                              : 'border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 text-slate-900 dark:text-slate-100 hover:bg-[#d4a853]/20'
                           }`}
                         >
                           {promptCopied ? (
@@ -554,7 +636,7 @@ export function StepSourceCard({
                       rows={8}
                       spellCheck={false}
                       placeholder={`{\n  "segments": [\n    { "start": 0.4, "end": 3.8, "original": "...", "text": "${targetLangSpec.sampleGreeting}", "tts_text": "${targetLangSpec.sampleGreeting}" }\n  ]\n}`}
-                      className="studio-inset w-full rounded-xl p-3.5 font-mono text-xs leading-relaxed text-slate-900 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-600 focus:border-[#d4a853]/60 focus:outline-none disabled:opacity-60"
+                      className="studio-inset w-full rounded-xl p-3.5 font-mono text-xs leading-relaxed text-slate-900 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-600 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none disabled:opacity-60"
                     />
 
                     {parsedPreview && (
@@ -659,7 +741,7 @@ export function StepSourceCard({
                         <button
                           type="button"
                           onClick={() => setMode('json_direct')}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#b0822a]/40 dark:border-[#d4a853]/40 bg-white/80 dark:bg-[#0d121d] px-3 py-1.5 text-xs font-semibold text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/15 transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-white/80 dark:bg-[#080b12] px-3 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 hover:bg-[#d4a853]/20 transition-colors cursor-pointer"
                         >
                           <FileJson className="h-3.5 w-3.5 shrink-0" />
                           <span>{t.source.switchToReadyJson}</span>
@@ -680,7 +762,7 @@ export function StepSourceCard({
                           value={sourceLang}
                           onChange={(e) => setSourceLang(e.target.value)}
                           disabled={isBusy}
-                          className="studio-inset w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                          className="studio-inset w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
                         >
                           {SOURCE_LANGUAGES.map((l) => (
                             <option key={l.value} value={l.value}>
@@ -702,7 +784,7 @@ export function StepSourceCard({
                           value={model}
                           onChange={(e) => setModel(e.target.value)}
                           disabled={isBusy}
-                          className="studio-inset w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                          className="studio-inset w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
                         >
                           {GEMINI_MODELS.map((m) => (
                             <option key={m.value} value={m.value}>
@@ -766,9 +848,9 @@ export function StepSourceCard({
                         <button
                           type="button"
                           onClick={() => setMode('json_direct')}
-                          className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/12 bg-white dark:bg-[#080b12] px-4 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-[#d4a853]/50 transition-colors cursor-pointer"
+                          className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/12 bg-white dark:bg-[#080b12] px-4 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 transition-colors cursor-pointer"
                         >
-                          <FileJson className="h-3.5 w-3.5 shrink-0 text-[#9a6b15] dark:text-[#e8c474]" />
+                          <FileJson className="h-3.5 w-3.5 shrink-0 text-slate-900 dark:text-slate-100" />
                           <span>{t.source.switchToReadyJson}</span>
                         </button>
                       )}
@@ -794,6 +876,95 @@ export function StepSourceCard({
         </>
       )}
 
+      {/* Live Chunked Upload / Compression Progress Bar */}
+      {videoUploadState && videoUploadState.phase !== 'idle' && (
+        <div className="border-t border-slate-900/10 dark:border-white/[0.07] bg-slate-100/90 dark:bg-[#090d16] px-4 py-3.5 sm:px-6 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              {(videoUploadState.phase === 'compressing' ||
+                videoUploadState.phase === 'uploading' ||
+                videoUploadState.phase === 'assembling') && (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#b0822a] dark:text-zinc-100" />
+              )}
+              <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                {videoUploadState.phase === 'compressing' && t.source.compressingVideo}
+                {videoUploadState.phase === 'uploading' && t.source.uploadingVideo}
+                {videoUploadState.phase === 'assembling' && t.source.assemblingVideo}
+                {videoUploadState.phase === 'canceled' && t.source.uploadCanceled}
+                {videoUploadState.phase === 'error' && (videoUploadState.error || submitError || t.source.uploadingVideo)}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                {videoUploadState.percent}%
+                {videoUploadState.totalBytes > 0 && videoUploadState.phase === 'uploading' && (
+                  <span className="ml-1.5 text-[11px] font-normal text-slate-600 dark:text-slate-400">
+                    {(videoUploadState.loadedBytes / (1024 * 1024)).toFixed(1)} / {(videoUploadState.totalBytes / (1024 * 1024)).toFixed(1)} მბ
+                  </span>
+                )}
+              </span>
+
+              {(videoUploadState.phase === 'compressing' ||
+                videoUploadState.phase === 'uploading' ||
+                videoUploadState.phase === 'assembling') &&
+                onCancelVideoUpload && (
+                  <button
+                    type="button"
+                    onClick={onCancelVideoUpload}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                  >
+                    <X className="h-3 w-3 shrink-0" />
+                    <span>{t.source.uploadCancelBtn}</span>
+                  </button>
+                )}
+
+              {(videoUploadState.phase === 'error' || videoUploadState.phase === 'canceled') &&
+                onRetryVideoUpload && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {compressBeforeUpload && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCompressBeforeUpload(false);
+                          onRetryVideoUpload(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-600/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                      >
+                        <Upload className="h-3 w-3 shrink-0" />
+                        <span>{t.source.switchToOriginalRetry}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onRetryVideoUpload(false)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 px-2.5 py-1 text-[11px] font-semibold text-slate-900 dark:text-slate-100 hover:bg-[#d4a853]/20 cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3 shrink-0" />
+                      <span>{t.source.uploadRetryBtn}</span>
+                    </button>
+                  </div>
+                )}
+            </div>
+          </div>
+
+          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/[0.08]">
+            <div
+              className={`h-full transition-all duration-200 ${
+                videoUploadState.phase === 'error'
+                  ? 'bg-rose-500'
+                  : videoUploadState.phase === 'canceled'
+                    ? 'bg-slate-400'
+                    : videoUploadState.phase === 'compressing'
+                      ? 'bg-gradient-to-r from-[#b0822a] to-[#f0ce82]'
+                      : 'bg-gradient-to-r from-emerald-600 to-emerald-400'
+              }`}
+              style={{ width: `${Math.max(2, videoUploadState.percent)}%` }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Inline Submit Error */}
       {(submitError || job?.error) && (
         <div className="border-t border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-800 dark:text-rose-200 sm:px-6 whitespace-pre-wrap break-words">
@@ -806,7 +977,7 @@ export function StepSourceCard({
         <div className="border-t border-slate-900/10 dark:border-white/[0.07] bg-slate-900/95 dark:bg-[#080b12]/90 px-4 py-4 sm:px-6">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="inline-flex items-center gap-2 font-medium text-slate-200">
-              <Terminal className="h-3.5 w-3.5 text-[#e8c474] shrink-0" />
+              <Terminal className="h-3.5 w-3.5 text-slate-900 dark:text-slate-100 shrink-0" />
               <span>{t.source.logsTitle}</span>
               <span className="text-slate-500">·</span>
               <span className="font-mono text-slate-300">
@@ -818,7 +989,7 @@ export function StepSourceCard({
                 {job.status === 'queued' && '...'}
               </span>
             </span>
-            <span className="font-mono font-medium text-[#e8c474] tabular-nums">{job.progress}%</span>
+            <span className="font-mono font-medium text-slate-900 dark:text-slate-100 tabular-nums">{job.progress}%</span>
           </div>
 
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">

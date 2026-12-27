@@ -380,3 +380,321 @@ export async function fetchMediaBlobChunked(
   return new Blob(chunks, { type: resolvedMime });
 }
 
+export const UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB per PUT chunk (8x below Cloud Run 32 MiB limit)
+
+export interface UploadProgressInfo {
+  phase: 'uploading' | 'assembling';
+  percent: number;
+  loadedBytes: number;
+  totalBytes: number;
+  chunkIndex: number;
+  totalChunks: number;
+}
+
+export interface UploadChunkedResult {
+  uploadId: string;
+  filename: string;
+  size: number;
+}
+
+export type ClientUploadPhase =
+  | 'idle'
+  | 'compressing'
+  | 'uploading'
+  | 'assembling'
+  | 'error'
+  | 'canceled';
+
+export interface ClientUploadState {
+  phase: ClientUploadPhase;
+  percent: number;
+  loadedBytes: number;
+  totalBytes: number;
+  chunkIndex?: number;
+  totalChunks?: number;
+  error?: string | null;
+}
+
+export const IDLE_UPLOAD_STATE: ClientUploadState = {
+  phase: 'idle',
+  percent: 0,
+  loadedBytes: 0,
+  totalBytes: 0,
+};
+
+function sendChunkXhr(
+  url: string,
+  chunk: Blob,
+  signal: AbortSignal | undefined,
+  onChunkProgress: (loaded: number) => void,
+): Promise<{ status: number; bodyText: string }> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Upload aborted', 'AbortError'));
+      return;
+    }
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url, true);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('Accept', 'application/json');
+
+    const onAbort = () => {
+      try {
+        xhr.abort();
+      } catch {
+        // Ignore
+      }
+      reject(new DOMException('Upload aborted', 'AbortError'));
+    };
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    const cleanup = () => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        onChunkProgress(Math.min(ev.loaded, chunk.size));
+      }
+    };
+
+    xhr.onload = () => {
+      cleanup();
+      resolve({ status: xhr.status, bodyText: xhr.responseText || '' });
+    };
+
+    xhr.onerror = () => {
+      cleanup();
+      reject(new Error('ქსელის შეცდომა ფაილის ნაწილის ატვირთვისას.'));
+    };
+
+    xhr.onabort = () => {
+      cleanup();
+      reject(new DOMException('Upload aborted', 'AbortError'));
+    };
+
+    xhr.send(chunk);
+  });
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException
+    ? err.name === 'AbortError'
+    : err instanceof Error && err.name === 'AbortError';
+}
+
+export async function abortRemoteChunkedUpload(uploadId: string): Promise<void> {
+  try {
+    await fetch(`/api/upload/${encodeURIComponent(uploadId)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+      cache: 'no-store',
+    });
+  } catch {
+    // Best-effort server cleanup
+  }
+}
+
+/**
+ * Uploads large video or background audio files (up to 500 MiB) in 4 MiB binary chunks
+ * so no single request ever exceeds Cloud Run's 32 MiB HTTP/1.1 body limit.
+ */
+export async function uploadFileChunked(
+  file: File | Blob,
+  options: {
+    filename?: string;
+    mimeType?: string;
+    kind: 'video' | 'bg_audio' | 'audio_source';
+    chunkSize?: number;
+    maxRetriesPerChunk?: number;
+    signal?: AbortSignal;
+    onProgress?: (info: UploadProgressInfo) => void;
+  },
+): Promise<UploadChunkedResult> {
+  const filename =
+    options.filename ||
+    (file instanceof File
+      ? file.name
+      : options.kind === 'bg_audio' || options.kind === 'audio_source'
+        ? 'audio.mp3'
+        : 'video.mp4');
+  const mimeType = options.mimeType || file.type || 'application/octet-stream';
+  const totalBytes = file.size;
+
+  if (totalBytes <= 0) {
+    throw new Error('არჩეული ფაილი ცარიელია.');
+  }
+
+  const chunkSize = options.chunkSize || UPLOAD_CHUNK_BYTES;
+  const maxRetries = options.maxRetriesPerChunk ?? 3;
+
+  const initRes = await safeFetchJson<{
+    uploadId: string;
+    chunkSize: number;
+    totalChunks: number;
+  }>('/api/upload/init', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: options.signal,
+    body: JSON.stringify({
+      filename,
+      mimeType,
+      totalSize: totalBytes,
+      chunkSize,
+      kind: options.kind,
+    }),
+  });
+
+  const { uploadId, chunkSize: effectiveChunkSize, totalChunks } = initRes;
+  let uploadedSoFar = 0;
+
+  try {
+    for (let i = 0; i < totalChunks; i++) {
+      if (options.signal?.aborted) {
+        throw new DOMException('Upload aborted', 'AbortError');
+      }
+
+      const start = i * effectiveChunkSize;
+      const end = Math.min(totalBytes, start + effectiveChunkSize);
+      const blobSlice = file.slice(start, end);
+      const chunkUrl = `/api/upload/${encodeURIComponent(uploadId)}/chunk?index=${i}`;
+
+      let attempt = 0;
+      let chunkDone = false;
+      let lastErr: unknown = null;
+
+      while (!chunkDone && attempt <= maxRetries) {
+        attempt++;
+        try {
+          const { status, bodyText } = await sendChunkXhr(
+            chunkUrl,
+            blobSlice,
+            options.signal,
+            (loadedInChunk) => {
+              const totalLoaded = Math.min(totalBytes, uploadedSoFar + loadedInChunk);
+              const pct = Math.min(98, Math.round((totalLoaded / totalBytes) * 98));
+              options.onProgress?.({
+                phase: 'uploading',
+                percent: pct,
+                loadedBytes: totalLoaded,
+                totalBytes,
+                chunkIndex: i + 1,
+                totalChunks,
+              });
+            },
+          );
+
+          const parsed = tryParseJson(bodyText);
+
+          if (!parsed.ok && isProxyCookieCheckHtml(bodyText)) {
+            await warmUpPreviewSession();
+            await sleep(550);
+            if (attempt > maxRetries) {
+              setSessionBlocked(true);
+              throw new SessionCheckError();
+            }
+            continue;
+          }
+
+          if (status >= 200 && status < 300 && parsed.ok) {
+            if (sessionBlockedState) setSessionBlocked(false);
+            chunkDone = true;
+            break;
+          }
+
+          if (!parsed.ok) {
+            throw new HttpError(status || 0, formatNonJsonHttpError(status || 0, bodyText));
+          }
+
+          const rec = parsed.value as { error?: unknown; message?: unknown };
+          const serverMsg =
+            (typeof rec?.error === 'string' && rec.error) ||
+            (typeof rec?.message === 'string' && rec.message) ||
+            `ფაილის ნაწილის ატვირთვის შეცდომა (HTTP ${status}).`;
+          // Retry transient 5xx/429 errors, fail fast on 4xx validation errors
+          const err = new HttpError(status, serverMsg);
+          if (status >= 400 && status < 500 && status !== 429 && status !== 408) {
+            throw err;
+          }
+          lastErr = err;
+        } catch (err) {
+          if (isAbortError(err) || isSessionCheckError(err)) {
+            throw err;
+          }
+          if (err instanceof HttpError && err.status >= 400 && err.status < 500 && err.status !== 429 && err.status !== 408) {
+            throw err;
+          }
+          lastErr = err;
+        }
+
+        if (!chunkDone && attempt <= maxRetries) {
+          await sleep(600 * attempt);
+        }
+      }
+
+      if (!chunkDone) {
+        throw lastErr instanceof Error
+          ? lastErr
+          : new Error(`ნაწილი #${i + 1}/${totalChunks} ვერ აიტვირთა. სცადეთ თავიდან.`);
+      }
+
+      uploadedSoFar = end;
+      const pct = Math.min(98, Math.round((uploadedSoFar / totalBytes) * 98));
+      options.onProgress?.({
+        phase: 'uploading',
+        percent: pct,
+        loadedBytes: uploadedSoFar,
+        totalBytes,
+        chunkIndex: i + 1,
+        totalChunks,
+      });
+    }
+
+    options.onProgress?.({
+      phase: 'assembling',
+      percent: 99,
+      loadedBytes: totalBytes,
+      totalBytes,
+      chunkIndex: totalChunks,
+      totalChunks,
+    });
+
+    const completed = await safeFetchJson<{
+      ok: boolean;
+      uploadId: string;
+      filename: string;
+      size: number;
+    }>(`/api/upload/${encodeURIComponent(uploadId)}/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: options.signal,
+    });
+
+    options.onProgress?.({
+      phase: 'assembling',
+      percent: 100,
+      loadedBytes: totalBytes,
+      totalBytes,
+      chunkIndex: totalChunks,
+      totalChunks,
+    });
+
+    return {
+      uploadId: completed.uploadId,
+      filename: completed.filename || filename,
+      size: completed.size || totalBytes,
+    };
+  } catch (err) {
+    void abortRemoteChunkedUpload(uploadId);
+    throw err;
+  }
+}
+
+

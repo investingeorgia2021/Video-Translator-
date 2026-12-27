@@ -143,7 +143,7 @@ export function AdminConsoleView({
       <section className="studio-panel rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#d4a853]/35 bg-[#d4a853]/12 text-[#7c5310] dark:text-[#f4d794]">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 text-slate-900 dark:text-slate-100">
               <ShieldCheck className="h-5 w-5" />
             </div>
             <div className="min-w-0">
@@ -160,7 +160,7 @@ export function AdminConsoleView({
             type="button"
             disabled={loading}
             onClick={() => void onRefresh()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-[#d4a853]/45 hover:text-[#7c5310] dark:hover:text-[#f4d794] transition-colors cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-slate-900 dark:text-slate-100 transition-colors cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>{t.common.refresh}</span>
@@ -176,7 +176,7 @@ export function AdminConsoleView({
           </div>
           <div>
             <div className="text-xs text-slate-600 dark:text-slate-400">{t.admin.kpiPaid}</div>
-            <div className="mt-1 font-mono text-xl font-semibold text-[#7c5310] dark:text-[#f4d794] tabular-nums">
+            <div className="mt-1 font-mono text-xl font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
               {paidUsersCount}
             </div>
           </div>
@@ -196,7 +196,7 @@ export function AdminConsoleView({
       </section>
 
       {statusMessage && (
-        <div className="rounded-xl border border-[#d4a853]/35 bg-[#d4a853]/10 px-4 py-3 text-sm text-[#7c5310] dark:text-[#f4d794] break-words">
+        <div className="rounded-xl border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 px-4 py-3 text-sm text-slate-900 dark:text-slate-100 break-words">
           {statusMessage}
         </div>
       )}
@@ -229,7 +229,7 @@ export function AdminConsoleView({
                       {req.userEmail}
                     </span>
                   </div>
-                  <div className="font-mono text-xs text-[#9a6b15] dark:text-[#e8c474]">
+                  <div className="font-mono text-xs text-slate-900 dark:text-slate-100">
                     {req.currentPlan.toUpperCase()} → {req.requestedPlan.toUpperCase()}
                     {req.note ? ` · ${req.note}` : ''}
                   </div>
@@ -291,7 +291,7 @@ export function AdminConsoleView({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t.admin.searchPlaceholder}
-                className="studio-inset w-full rounded-lg py-1.5 pl-8 pr-2.5 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#d4a853]/60 focus:outline-none"
+                className="studio-inset w-full rounded-lg py-1.5 pl-8 pr-2.5 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
               />
             </div>
 
@@ -303,7 +303,7 @@ export function AdminConsoleView({
                   onClick={() => setPlanFilter(tier)}
                   className={`rounded-lg border px-2.5 py-1 text-xs font-medium cursor-pointer ${
                     planFilter === tier
-                      ? 'border-[#d4a853]/40 bg-[#d4a853]/15 text-[#7c5310] dark:text-[#f4d794]'
+                      ? 'border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 text-slate-900 dark:text-slate-100'
                       : 'border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#080b12] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
@@ -338,7 +338,7 @@ export function AdminConsoleView({
                     onChange={(e) =>
                       void handleUserPatch(u.uid, { plan: e.target.value as UserPlan })
                     }
-                    className="studio-inset w-full min-w-0 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                    className="studio-inset w-full min-w-0 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
                   >
                     <option value="free">{t.plans.free}</option>
                     <option value="pro">{t.plans.pro}</option>
@@ -356,7 +356,7 @@ export function AdminConsoleView({
                     onChange={(e) =>
                       void handleUserPatch(u.uid, { role: e.target.value as UserRole })
                     }
-                    className="studio-inset w-full min-w-0 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                    className="studio-inset w-full min-w-0 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
                   >
                     <option value="user">{t.admin.roleUser}</option>
                     <option value="admin">{t.admin.roleAdmin}</option>
@@ -377,7 +377,7 @@ export function AdminConsoleView({
                       monthlyRendersCount: 0,
                     })
                   }
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2.5 py-1.5 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#d4a853]/45 hover:text-[#7c5310] dark:hover:text-[#f4d794] cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2.5 py-1.5 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-slate-900 dark:text-slate-100 cursor-pointer"
                 >
                   <RotateCcw className="h-3 w-3 shrink-0" />
                   <span>{t.admin.resetQuotaBtn}</span>
@@ -417,7 +417,7 @@ export function AdminConsoleView({
                       onChange={(e) =>
                         void handleUserPatch(u.uid, { plan: e.target.value as UserPlan })
                       }
-                      className="studio-inset max-w-full rounded-lg px-2.5 py-1 text-xs text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                      className="studio-inset max-w-full rounded-lg px-2.5 py-1 text-xs text-slate-900 dark:text-slate-100 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
                     >
                       <option value="free">{t.plans.free}</option>
                       <option value="pro">{t.plans.pro}</option>
@@ -431,7 +431,7 @@ export function AdminConsoleView({
                       onChange={(e) =>
                         void handleUserPatch(u.uid, { role: e.target.value as UserRole })
                       }
-                      className="studio-inset max-w-full rounded-lg px-2.5 py-1 text-xs text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                      className="studio-inset max-w-full rounded-lg px-2.5 py-1 text-xs text-slate-900 dark:text-slate-100 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
                     >
                       <option value="user">{t.admin.roleUser}</option>
                       <option value="admin">{t.admin.roleAdmin}</option>
@@ -450,7 +450,7 @@ export function AdminConsoleView({
                           monthlyRendersCount: 0,
                         })
                       }
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2.5 py-1 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#d4a853]/45 hover:text-[#7c5310] dark:hover:text-[#f4d794] cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2.5 py-1 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-slate-900 dark:text-slate-100 cursor-pointer"
                     >
                       <RotateCcw className="h-3 w-3" />
                       <span>{t.admin.resetQuotaBtn}</span>
@@ -535,7 +535,7 @@ export function AdminConsoleView({
             value={cfgDraft.announcement}
             onChange={(e) => setCfgDraft((p) => ({ ...p, announcement: e.target.value }))}
             placeholder={t.admin.announcementPlaceholder}
-            className="studio-inset w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-600 focus:border-[#d4a853]/60 focus:outline-none"
+            className="studio-inset w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-600 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
           />
           <label className="flex items-start gap-2 text-xs leading-snug text-slate-700 dark:text-slate-300 cursor-pointer">
             <input

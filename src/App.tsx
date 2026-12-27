@@ -29,13 +29,24 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AdminConsoleView } from './components/AdminConsoleView';
 import { BillingView } from './components/BillingView';
+import { BottomWaveformPlayer } from './components/BottomWaveformPlayer';
 import { ChannelImporterView } from './components/ChannelImporterView';
+import { ChaptersStudioPanel } from './components/ChaptersStudioPanel';
+import { CreatorSuiteModal } from './components/CreatorSuiteModal';
+import { GlossaryPanel } from './components/GlossaryPanel';
 import { Header, type ActiveProgressInfo } from './components/Header';
 import { JsonAudioStudioView } from './components/JsonAudioStudioView';
+import { LiveVideoDubbingMonitor } from './components/LiveVideoDubbingMonitor';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { ProjectsArchiveView } from './components/ProjectsArchiveView';
 import { SessionRecoveryBanner } from './components/SessionRecoveryBanner';
+import { SharedReviewView } from './components/SharedReviewView';
 import { SidebarNav } from './components/SidebarNav';
+import { StudioToolsBar } from './components/StudioToolsBar';
+import { VoiceCloneSfxPanel } from './components/VoiceCloneSfxPanel';
+import { VoiceRecorderModal } from './components/VoiceRecorderModal';
+import { WaveformTimeline } from './components/WaveformTimeline';
+import { GlobalAudioPlayerProvider } from './contexts/GlobalAudioPlayerContext';
 import { StepResultCard } from './components/StepResultCard';
 import { StepSourceCard } from './components/StepSourceCard';
 import { StepSyncEditor } from './components/StepSyncEditor';
@@ -51,6 +62,8 @@ import {
   isInsideIframe,
 } from './firebase';
 import { useElevenLabs } from './hooks/useElevenLabs';
+import { useCustomVoices } from './hooks/useCustomVoices';
+import { MyVoicesView } from './components/MyVoicesView';
 import { getUiText } from './i18n/translations';
 import {
   DEFAULT_PLATFORM_CONFIG,
@@ -89,6 +102,7 @@ import {
   getVoiceProfileSpec,
   isValidTargetLanguage,
   remapChannelsToTargetLanguage,
+  type GlossaryRule,
   type HealthResponse,
   type JobStatusResponse,
   type PlanUpgradeRequestRecord,
@@ -101,21 +115,27 @@ import {
   type StorageMode,
   type TargetLanguageCode,
   type ThemeMode,
+  type TimelineMarker,
   type UiLanguageCode,
   type UserPlan,
   type UserProfileRecord,
   type UserRole,
   type WorkspaceView,
 } from './shared/dubsync';
+import { loadGlossaryRules, saveGlossaryRules } from './utils/glossaryStore';
 import {
+  IDLE_UPLOAD_STATE,
   getSessionBlocked,
   isHttpStatus,
   isSessionCheckError,
   safeFetchJson,
   setSessionBlocked,
   subscribeSessionBlocked,
+  uploadFileChunked,
   verifyPreviewSession,
+  type ClientUploadState,
 } from './utils/safeFetch';
+import { compressVideoInBrowser } from './utils/videoCompressor';
 
 const DEFAULT_TTS_MIX: TtsMixSettings = {
   ttsEngine: 'edge',
@@ -131,10 +151,12 @@ const DEFAULT_TTS_MIX: TtsMixSettings = {
   aiFitMeasureMode: 'edge_tts',
   strictSync: true,
   embedSubtitles: true,
+  masteringPreset: 'broadcast_14',
 };
 
 export default function App() {
   // Navigation, Theme, UI Language & Target Dubbing Language State
+  // Default landing view: Video Dubbing Studio
   const [activeView, setActiveView] = useState<WorkspaceView>('studio');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -177,7 +199,41 @@ export default function App() {
     sourceLang: string;
     targetLang: TargetLanguageCode;
     model: string;
+    compressBeforeUpload?: boolean;
   } | null>(null);
+  const [videoUploadState, setVideoUploadState] = useState<ClientUploadState>(IDLE_UPLOAD_STATE);
+  const videoUploadAbortRef = useRef<AbortController | null>(null);
+  const [bgUploadState, setBgUploadState] = useState<ClientUploadState>(IDLE_UPLOAD_STATE);
+  const bgUploadAbortRef = useRef<AbortController | null>(null);
+  const lastBgFileRef = useRef<File | null>(null);
+  const [localVideoUrl, setLocalVideoUrl] = useState<string | null>(null);
+  const [localVideoName, setLocalVideoName] = useState<string | null>(null);
+  const localVideoUrlRef = useRef<string | null>(null);
+
+  const handleVideoFilePicked = useCallback((file: File | null) => {
+    if (localVideoUrlRef.current) {
+      URL.revokeObjectURL(localVideoUrlRef.current);
+      localVideoUrlRef.current = null;
+    }
+    if (file) {
+      const nextUrl = URL.createObjectURL(file);
+      localVideoUrlRef.current = nextUrl;
+      setLocalVideoUrl(nextUrl);
+      setLocalVideoName(file.name);
+    } else {
+      setLocalVideoUrl(null);
+      setLocalVideoName(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (localVideoUrlRef.current) {
+        URL.revokeObjectURL(localVideoUrlRef.current);
+        localVideoUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const t = getUiText(uiLang);
 
@@ -234,6 +290,8 @@ export default function App() {
   // Active Studio Pipeline State
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const elevenLabs = useElevenLabs(Boolean(health?.elevenLabsConfigured));
+  const { voices: customVoices, saveVoice: saveCustomVoice, deleteVoice: deleteCustomVoice } =
+    useCustomVoices();
   const [jobId, setJobId] = useState<string | null>(null);
   const [job, setJob] = useState<JobStatusResponse | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
@@ -269,6 +327,37 @@ export default function App() {
     tts: true,
     result: true,
   });
+
+  // Shared ElevenLabs-parity studio tools state (Glossary, Chapters, Mic Recorder, Clone/SFX, Waveform Timeline)
+  const [glossaryRules, setGlossaryRules] = useState<GlossaryRule[]>(() => loadGlossaryRules());
+  const [showGlossary, setShowGlossary] = useState(false);
+  const [creatorSuiteOpen, setCreatorSuiteOpen] = useState(false);
+  const [creatorSuiteTab, setCreatorSuiteTab] = useState<import('./shared/dubsync').CreatorSuiteTab>('shorts');
+  const [activeShareToken, setActiveShareToken] = useState<string | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('review') || params.get('share') || null;
+    } catch {
+      return null;
+    }
+  });
+  const openCreatorSuite = useCallback((tab: import('./shared/dubsync').CreatorSuiteTab) => {
+    setCreatorSuiteTab(tab);
+    setCreatorSuiteOpen(true);
+  }, []);
+  const [showChapters, setShowChapters] = useState(false);
+  const [showRecorder, setShowRecorder] = useState(false);
+  const [recorderTargetSeg, setRecorderTargetSeg] = useState<Segment | null>(null);
+  const [showCloneSfx, setShowCloneSfx] = useState(false);
+  const [timelineMarkers, setTimelineMarkers] = useState<TimelineMarker[]>([]);
+  const [timelineCursorSec, setTimelineCursorSec] = useState(0);
+
+  const handleChangeGlossaryRules = useCallback((next: GlossaryRule[]) => {
+    setGlossaryRules(next);
+    saveGlossaryRules(next);
+  }, []);
+
+  const activeGlossaryCount = glossaryRules.filter((r) => r.enabled).length;
 
   const [authBusy, setAuthBusy] = useState<'signing_in' | 'signing_out' | 'switching' | null>(null);
   const [authAlert, setAuthAlert] = useState<{
@@ -749,7 +838,9 @@ export default function App() {
             aiFitMeasureMode: targetSettings.aiFitMeasureMode,
             strictSync: targetSettings.strictSync,
             embedSubtitles: targetSettings.embedSubtitles,
+            masteringPreset: targetSettings.masteringPreset || 'broadcast_14',
             targetLang,
+            glossaryRules: glossaryRules.filter((r) => r.enabled),
           }),
         });
 
@@ -760,7 +851,7 @@ export default function App() {
         setSubmitError(err instanceof Error ? err.message : 'გახმოვანების დაწყების შეცდომა.');
       }
     },
-    [targetLang, elevenLabs.getAuthHeaders],
+    [targetLang, elevenLabs.getAuthHeaders, glossaryRules],
   );
 
   // Poll active job status every 1.2s while queued / processing / rendering
@@ -912,12 +1003,19 @@ export default function App() {
     sourceLang: string;
     targetLang: TargetLanguageCode;
     model: string;
+    compressBeforeUpload?: boolean;
   }) => {
     lastPreparePayloadRef.current = payload;
     setIsSubmitting(true);
     setSubmitError(null);
     syncedJobIdRef.current = null;
     autoRenderTriggeredRef.current = null;
+
+    if (videoUploadAbortRef.current) {
+      videoUploadAbortRef.current.abort();
+    }
+    const abortController = new AbortController();
+    videoUploadAbortRef.current = abortController;
 
     if (payload.url) {
       setActiveSourceUrl(payload.url);
@@ -927,10 +1025,71 @@ export default function App() {
     }
 
     try {
+      let videoUploadId: string | null = null;
+
+      if (payload.videoFile) {
+        let fileToUpload: File = payload.videoFile;
+
+        if (payload.compressBeforeUpload) {
+          setVideoUploadState({
+            phase: 'compressing',
+            percent: 0,
+            loadedBytes: 0,
+            totalBytes: payload.videoFile.size,
+          });
+
+          const compressed = await compressVideoInBrowser(payload.videoFile, {
+            signal: abortController.signal,
+            onProgress: (percent) => {
+              setVideoUploadState({
+                phase: 'compressing',
+                percent,
+                loadedBytes: 0,
+                totalBytes: payload.videoFile!.size,
+              });
+            },
+          });
+
+          if (compressed.usedFallbackOriginal) {
+            showToast(t.source.compressFallbackNote);
+          } else {
+            const origMb = (compressed.originalBytes / (1024 * 1024)).toFixed(1);
+            const nextMb = (compressed.compressedBytes / (1024 * 1024)).toFixed(1);
+            showToast(`${t.source.compressSavedNote}: ${origMb} → ${nextMb} MB`);
+            fileToUpload = compressed.file;
+          }
+        }
+
+        setVideoUploadState({
+          phase: 'uploading',
+          percent: 0,
+          loadedBytes: 0,
+          totalBytes: fileToUpload.size,
+        });
+
+        const uploaded = await uploadFileChunked(fileToUpload, {
+          filename: fileToUpload.name,
+          mimeType: fileToUpload.type || 'video/mp4',
+          kind: 'video',
+          signal: abortController.signal,
+          onProgress: (info) => {
+            setVideoUploadState({
+              phase: info.phase,
+              percent: info.percent,
+              loadedBytes: info.loadedBytes,
+              totalBytes: info.totalBytes,
+              chunkIndex: info.chunkIndex,
+              totalChunks: info.totalChunks,
+            });
+          },
+        });
+        videoUploadId = uploaded.uploadId;
+      }
+
       const formData = new FormData();
       formData.append('mode', payload.mode);
       if (payload.url) formData.append('url', payload.url);
-      if (payload.videoFile) formData.append('video', payload.videoFile);
+      if (videoUploadId) formData.append('videoUploadId', videoUploadId);
       if (payload.cookiesFile) formData.append('cookies', payload.cookiesFile);
       if (payload.segmentsJson) formData.append('segmentsJson', payload.segmentsJson);
       formData.append('sourceLang', payload.sourceLang);
@@ -940,6 +1099,7 @@ export default function App() {
       const data = await safeFetchJson<{ jobId?: string }>('/api/prepare', {
         method: 'POST',
         body: formData,
+        signal: abortController.signal,
       });
 
       if (!data.jobId) {
@@ -948,19 +1108,67 @@ export default function App() {
 
       lastPreparePayloadRef.current = null;
       setHasPendingPrepareRetry(false);
+      setVideoUploadState(IDLE_UPLOAD_STATE);
       setSegments([]);
       setJob(null);
       setJobId(data.jobId);
     } catch (err) {
+      const isAbort =
+        err instanceof DOMException
+          ? err.name === 'AbortError'
+          : err instanceof Error && err.name === 'AbortError';
+      if (isAbort) {
+        setHasPendingPrepareRetry(false);
+        setVideoUploadState((prev) => ({
+          ...prev,
+          phase: 'canceled',
+          error: null,
+        }));
+        return;
+      }
+
+      const msg = err instanceof Error ? err.message : 'სერვერთან დაკავშირების შეცდომა.';
       if (isSessionCheckError(err)) {
         setHasPendingPrepareRetry(true);
       } else {
         setHasPendingPrepareRetry(false);
       }
-      setSubmitError(err instanceof Error ? err.message : 'სერვერთან დაკავშირების შეცდომა.');
+      if (payload.videoFile) {
+        setVideoUploadState((prev) => ({
+          ...prev,
+          phase: 'error',
+          error: msg,
+        }));
+      }
+      setSubmitError(msg);
     } finally {
+      if (videoUploadAbortRef.current === abortController) {
+        videoUploadAbortRef.current = null;
+      }
       setIsSubmitting(false);
     }
+  };
+
+  const handleCancelVideoUpload = () => {
+    if (videoUploadAbortRef.current) {
+      videoUploadAbortRef.current.abort();
+      videoUploadAbortRef.current = null;
+    }
+    setIsSubmitting(false);
+    setVideoUploadState((prev) => ({
+      ...prev,
+      phase: 'canceled',
+      error: null,
+    }));
+  };
+
+  const handleRetryVideoUpload = (forceOriginal?: boolean) => {
+    const pending = lastPreparePayloadRef.current;
+    if (!pending) return;
+    void handleSubmitPrepare({
+      ...pending,
+      compressBeforeUpload: forceOriginal ? false : pending.compressBeforeUpload,
+    });
   };
 
   const handleVerifyAndRetrySession = async () => {
@@ -990,14 +1198,49 @@ export default function App() {
 
   const handleUploadBgAudio = async (file: File) => {
     if (!jobId) return;
+    lastBgFileRef.current = file;
     setSubmitError(null);
+
+    if (bgUploadAbortRef.current) {
+      bgUploadAbortRef.current.abort();
+    }
+    const abortController = new AbortController();
+    bgUploadAbortRef.current = abortController;
+
+    setBgUploadState({
+      phase: 'uploading',
+      percent: 0,
+      loadedBytes: 0,
+      totalBytes: file.size,
+    });
+
     try {
-      const fd = new FormData();
-      fd.append('bgAudio', file);
+      const uploaded = await uploadFileChunked(file, {
+        filename: file.name,
+        mimeType: file.type || 'audio/mpeg',
+        kind: 'bg_audio',
+        signal: abortController.signal,
+        onProgress: (info) => {
+          setBgUploadState({
+            phase: info.phase,
+            percent: info.percent,
+            loadedBytes: info.loadedBytes,
+            totalBytes: info.totalBytes,
+            chunkIndex: info.chunkIndex,
+            totalChunks: info.totalChunks,
+          });
+        },
+      });
+
       const data = await safeFetchJson<{ customBgName?: string }>(`/api/upload-bg/${jobId}`, {
         method: 'POST',
-        body: fd,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bgUploadId: uploaded.uploadId }),
+        signal: abortController.signal,
       });
+
+      setBgUploadState(IDLE_UPLOAD_STATE);
+      lastBgFileRef.current = null;
       setJob((prev) =>
         prev
           ? {
@@ -1008,8 +1251,48 @@ export default function App() {
           : prev,
       );
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'ინსტრუმენტალის ატვირთვის შეცდომა.');
+      const isAbort =
+        err instanceof DOMException
+          ? err.name === 'AbortError'
+          : err instanceof Error && err.name === 'AbortError';
+      if (isAbort) {
+        setBgUploadState((prev) => ({
+          ...prev,
+          phase: 'canceled',
+          error: null,
+        }));
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'ინსტრუმენტალის ატვირთვის შეცდომა.';
+      setBgUploadState((prev) => ({
+        ...prev,
+        phase: 'error',
+        error: msg,
+      }));
+      setSubmitError(msg);
+    } finally {
+      if (bgUploadAbortRef.current === abortController) {
+        bgUploadAbortRef.current = null;
+      }
     }
+  };
+
+  const handleCancelBgUpload = () => {
+    if (bgUploadAbortRef.current) {
+      bgUploadAbortRef.current.abort();
+      bgUploadAbortRef.current = null;
+    }
+    setBgUploadState((prev) => ({
+      ...prev,
+      phase: 'canceled',
+      error: null,
+    }));
+  };
+
+  const handleRetryBgUpload = () => {
+    const file = lastBgFileRef.current;
+    if (!file) return;
+    void handleUploadBgAudio(file);
   };
 
   // Save Current Studio or Audio Studio Project (Cloud OR Local based on storageMode)
@@ -1348,32 +1631,57 @@ export default function App() {
     { key: 'result', step: '04', label: t.studioTabs.export, enabled: showResult, done: showResult },
   ];
 
-  return (
-    <div className="flex min-h-screen bg-[#f5f3ee] dark:bg-[#07090e] text-slate-900 dark:text-slate-100 transition-colors">
-      {/* Collapsible VIP Sidebar Navigation */}
-      <SidebarNav
-        activeView={activeView}
-        onSelectView={setActiveView}
-        collapsed={sidebarCollapsed}
-        onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
-        mobileOpen={mobileMenuOpen}
-        onCloseMobile={() => setMobileMenuOpen(false)}
-        uiLang={uiLang}
-        userProfile={userProfile}
-        isAuthenticated={isAuthenticated}
-        authEmail={userProfile?.email || firebaseUser?.email || ''}
-        authBusy={authBusy}
-        authReady={authReady}
-        isAdmin={isAdmin}
-        storageMode={storageMode}
-        onChangeStorageMode={(m) => void handleChangeStorageMode(m)}
-        projectCount={allProjects.length}
-        savedChannelCount={allChannels.length}
-        pendingRequestCount={isAdmin ? pendingRequestCount : 0}
-        onSignIn={handleSignIn}
-        onSwitchAccount={handleSwitchAccount}
-        onSignOut={handleSignOut}
+  if (activeShareToken) {
+    return (
+      <SharedReviewView
+        token={activeShareToken}
+        onExit={() => {
+          setActiveShareToken(null);
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('share');
+            url.searchParams.delete('review');
+            window.history.replaceState({}, '', url.toString());
+          } catch {
+            // ignore
+          }
+        }}
       />
+    );
+  }
+
+  return (
+    <GlobalAudioPlayerProvider onNotify={showToast}>
+      <div className="flex min-h-screen bg-[#f5f3ee] dark:bg-[#07090e] text-slate-900 dark:text-slate-100 transition-colors">
+        {/* Collapsible ElevenLabs Monochrome Sidebar Navigation */}
+        <SidebarNav
+          activeView={activeView}
+          onSelectView={setActiveView}
+          collapsed={sidebarCollapsed}
+          onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          uiLang={uiLang}
+          onChangeUiLang={setUiLang}
+          userProfile={userProfile}
+          platformConfig={platformConfig}
+          isAuthenticated={isAuthenticated}
+          authEmail={userProfile?.email || firebaseUser?.email || ''}
+          authBusy={authBusy}
+          authReady={authReady}
+          isAdmin={isAdmin}
+          storageMode={storageMode}
+          onChangeStorageMode={(m) => void handleChangeStorageMode(m)}
+          projectCount={allProjects.length}
+          savedChannelCount={allChannels.length}
+          customVoiceCount={customVoices.length}
+          pendingRequestCount={isAdmin ? pendingRequestCount : 0}
+          onSignIn={handleSignIn}
+          onSwitchAccount={handleSwitchAccount}
+          onSignOut={handleSignOut}
+        />
 
       {/* Right Main Viewport — overflow-x-clip keeps sticky VIP Header pinned permanently on scroll */}
       <div className="flex min-w-0 flex-1 flex-col overflow-x-clip">
@@ -1536,7 +1844,7 @@ export default function App() {
                   type="button"
                   disabled={Boolean(authBusy)}
                   onClick={() => void handleRedirectSignIn()}
-                  className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 px-4 py-2 text-xs font-semibold text-[#855c12] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors cursor-pointer disabled:opacity-55"
+                  className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 px-4 py-2 text-xs font-semibold text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/12 transition-colors cursor-pointer disabled:opacity-55"
                 >
                   <RefreshCw className="h-3.5 w-3.5 shrink-0" />
                   <span>{t.header.redirectSignIn}</span>
@@ -1548,7 +1856,7 @@ export default function App() {
                     void handleChangeStorageMode('local');
                     setShowAuthModal(false);
                   }}
-                  className="flex min-h-[38px] w-full items-center justify-center gap-2 rounded-xl border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors cursor-pointer"
+                  className="flex min-h-[38px] w-full items-center justify-center gap-2 rounded-xl border border-slate-900/12 dark:border-white/10 bg-white dark:bg-zinc-900 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors cursor-pointer"
                 >
                   <HardDrive className="h-3.5 w-3.5 shrink-0" />
                   <span>{t.header.continueLocal}</span>
@@ -1560,7 +1868,7 @@ export default function App() {
 
         {/* Admin-Managed Global Announcement Banner */}
         {platformConfig.announcementActive && platformConfig.announcement.trim() && (
-          <div className="border-b border-[#b0822a]/25 dark:border-[#d4a853]/25 bg-[#d4a853]/15 dark:bg-[#d4a853]/10 px-4 py-2 text-xs text-[#7c5310] dark:text-[#f4d794] sm:px-8">
+          <div className="border-b border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 dark:bg-[#d4a853]/12 px-4 py-2 text-xs text-[#7c5310] dark:text-[#f4d794] sm:px-8">
             <div className="mx-auto flex max-w-[1380px] items-center gap-2">
               <Megaphone className="h-3.5 w-3.5 shrink-0" />
               <span className="min-w-0 break-words">{platformConfig.announcement}</span>
@@ -1570,7 +1878,7 @@ export default function App() {
 
         {/* Toast Notification */}
         {toast && (
-          <div className="fixed bottom-20 right-4 z-50 flex max-w-[calc(100vw-2rem)] sm:max-w-sm items-center gap-2.5 rounded-xl border border-[#b0822a]/40 dark:border-[#d4a853]/40 bg-white/95 dark:bg-[#0d121d]/95 px-4 py-3 text-xs text-slate-800 dark:text-slate-100 shadow-2xl backdrop-blur-md lg:bottom-4">
+          <div className="fixed bottom-32 right-4 z-50 flex max-w-[calc(100vw-2rem)] sm:max-w-sm items-center gap-2.5 rounded-xl border border-[#b0822a]/40 dark:border-[#d4a853]/40 bg-white/95 dark:bg-[#0d121d]/95 px-4 py-3 text-xs text-slate-800 dark:text-slate-100 shadow-2xl backdrop-blur-md lg:bottom-20">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-[#9c6e18] dark:text-[#e8c474]" />
             <span className="min-w-0 flex-1 break-words">{toast}</span>
             <button
@@ -1583,7 +1891,7 @@ export default function App() {
           </div>
         )}
 
-        <main className="mx-auto w-full max-w-[1380px] flex-1 space-y-5 px-4 pt-5 pb-24 sm:space-y-6 sm:px-8 sm:pt-7 lg:pb-8">
+        <main className="mx-auto w-full max-w-[1520px] flex-1 space-y-5 px-4 pt-5 pb-36 sm:space-y-6 sm:px-6 sm:pt-6 lg:pb-24">
           {sessionBlocked && (
             <SessionRecoveryBanner
               uiLang={uiLang}
@@ -1650,7 +1958,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleToggleAll}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/[0.09] bg-white dark:bg-[#080b12] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-slate-900/25 dark:hover:border-white/20 hover:text-slate-950 dark:hover:text-white transition-colors shrink-0 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-900/10 dark:border-white/[0.09] bg-white dark:bg-zinc-900 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-slate-900/25 dark:hover:border-white/20 hover:text-slate-950 dark:hover:text-white transition-colors shrink-0 cursor-pointer"
                 >
                   {allExpanded ? (
                     <>
@@ -1666,6 +1974,66 @@ export default function App() {
                 </button>
               </nav>
 
+              {/* ElevenLabs-Grade Live Video Monitor & Pipeline Progress Tracker */}
+              <LiveVideoDubbingMonitor
+                job={job}
+                localVideoUrl={localVideoUrl}
+                localVideoName={localVideoName}
+                videoUploadState={videoUploadState}
+                isSubmitting={isSubmitting}
+                segments={segments}
+                speakerChannels={speakerChannels}
+                uiLang={uiLang}
+                onJumpToEditor={() =>
+                  setOpenSections((prev) => ({ ...prev, editor: true }))
+                }
+                onJumpToExport={() =>
+                  setOpenSections((prev) => ({ ...prev, result: true }))
+                }
+              />
+
+              {/* Compact ElevenLabs-Parity Tools Bar (Glossary, Chapters, Mic, Clone/SFX) */}
+              <StudioToolsBar
+                activeGlossaryCount={activeGlossaryCount}
+                elevenLabsConnected={elevenLabs.connected}
+                onOpenGlossary={() => setShowGlossary(true)}
+                onOpenChapters={() => setShowChapters(true)}
+                onOpenRecorder={() => {
+                  setRecorderTargetSeg(null);
+                  setShowRecorder(true);
+                }}
+                onOpenCloneSfx={() => setShowCloneSfx(true)}
+                onOpenCreatorSuite={openCreatorSuite}
+              />
+
+              {/* Interactive Visual Waveform Timeline synced with segments */}
+              {segments.length > 0 && (
+                <WaveformTimeline
+                  segments={segments}
+                  speakerChannels={speakerChannels}
+                  durationSec={job?.duration || 0}
+                  currentTime={timelineCursorSec}
+                  audioUrl={
+                    job?.hasOriginalAudio
+                      ? `/api/file/${job.jobId}/original_audio`
+                      : job?.hasMp3
+                        ? `/api/file/${job.jobId}/mp3`
+                        : null
+                  }
+                  markers={timelineMarkers}
+                  onSeek={setTimelineCursorSec}
+                  onChangeSegments={setSegments}
+                  onAddMarker={(sec) => {
+                    setTimelineMarkers((prev) => [
+                      ...prev,
+                      { id: `mk_${Date.now()}`, timeSec: sec, label: 'მარკერი', kind: 'note' },
+                    ]);
+                    showToast('ტაიმლაინის მარკერი დაემატა.');
+                  }}
+                  onNotify={showToast}
+                />
+              )}
+
               {/* Step 01: Source & Translation */}
               <StepSourceCard
                 health={health}
@@ -1677,6 +2045,9 @@ export default function App() {
                 onToggleAutoRender={setAutoRenderAfterPrepare}
                 onSubmitPrepare={handleSubmitPrepare}
                 submitError={submitError}
+                videoUploadState={videoUploadState}
+                onCancelVideoUpload={handleCancelVideoUpload}
+                onRetryVideoUpload={handleRetryVideoUpload}
                 targetLang={targetLang}
                 onChangeTargetLang={handleChangeTargetLang}
                 uiLang={uiLang}
@@ -1684,6 +2055,7 @@ export default function App() {
                 externalJson={externalPrefill.json}
                 externalPrefillKey={externalPrefill.key}
                 onOpenAudioStudio={handleOpenAudioStudioFromSource}
+                onVideoFilePicked={handleVideoFilePicked}
               />
 
               {/* Step 02: Visual Sync Studio & Multi-Speaker Segment Editor */}
@@ -1703,6 +2075,11 @@ export default function App() {
                   onChangeSegments={setSegments}
                   onNotify={showToast}
                   uiLang={uiLang}
+                  glossaryRules={glossaryRules}
+                  onRecordSegment={(seg) => {
+                    setRecorderTargetSeg(seg);
+                    setShowRecorder(true);
+                  }}
                 />
               )}
 
@@ -1720,6 +2097,9 @@ export default function App() {
                   onChangeSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
                   onChangeSpeakerChannels={setSpeakerChannels}
                   onUploadBgAudio={handleUploadBgAudio}
+                  bgUploadState={bgUploadState}
+                  onCancelBgUpload={handleCancelBgUpload}
+                  onRetryBgUpload={handleRetryBgUpload}
                   onStartRender={() => triggerRender(job.jobId, segments, settings, speakerChannels)}
                   isRendering={job.status === 'rendering'}
                   targetLang={targetLang}
@@ -1761,6 +2141,65 @@ export default function App() {
                 }
               }}
               onNotify={showToast}
+              glossaryRules={glossaryRules}
+              onOpenGlossary={() => setShowGlossary(true)}
+              onOpenChapters={() => setShowChapters(true)}
+              onOpenRecorder={() => {
+                setRecorderTargetSeg(null);
+                setShowRecorder(true);
+              }}
+              onOpenCloneSfx={() => setShowCloneSfx(true)}
+              onOpenCreatorSuite={openCreatorSuite}
+              customVoices={customVoices}
+              onOpenMyVoices={() => setActiveView('voices')}
+            />
+          )}
+
+          {activeView === 'voices' && (
+            <MyVoicesView
+              voices={customVoices}
+              onSaveVoice={saveCustomVoice}
+              onDeleteVoice={deleteCustomVoice}
+              elevenLabs={elevenLabs}
+              health={health}
+              onNotify={showToast}
+              onApplyToStudio={(voice) => {
+                setSpeakerChannels((prev) => {
+                  const first = prev[0] || DEFAULT_SPEAKER_CHANNELS[0];
+                  const updated: SpeakerChannel =
+                    voice.engine === 'elevenlabs' && voice.externalVoiceId
+                      ? {
+                          ...first,
+                          ttsEngine: 'elevenlabs',
+                          voice: voice.externalVoiceId,
+                          customVoiceId: voice.id,
+                          customVoiceProfile: undefined,
+                          elevenLabs: {
+                            ...(first.elevenLabs || {
+                              modelId: 'eleven_v3',
+                              stability: 0.5,
+                              similarityBoost: 0.75,
+                              style: 0.0,
+                              useSpeakerBoost: true,
+                              speed: 1.0,
+                            }),
+                            voiceName: voice.name,
+                          },
+                        }
+                      : {
+                          ...first,
+                          ttsEngine: 'edge',
+                          voice: voice.baseVoice,
+                          rate: voice.acousticProfile.rateOffsetPct,
+                          pitch: voice.acousticProfile.pitchOffsetHz,
+                          customVoiceId: voice.id,
+                          customVoiceProfile: voice.acousticProfile,
+                        };
+                  return [updated, ...prev.slice(1)];
+                });
+                setActiveView('studio');
+                showToast(`ხმა „${voice.name}“ დაყენდა ვიდეო სტუდიის 1-ლ არხზე.`);
+              }}
             />
           )}
 
@@ -1834,20 +2273,154 @@ export default function App() {
           )}
         </main>
 
-        {/* VIP Mobile Bottom Navigation Bar */}
-        <MobileBottomNav
-          activeView={activeView}
-          mobileMenuOpen={mobileMenuOpen}
-          uiLang={uiLang}
-          projectCount={allProjects.length}
-          pendingRequestCount={isAdmin ? pendingRequestCount : 0}
-          onSelectView={(view) => {
-            setActiveView(view);
-            setMobileMenuOpen(false);
-          }}
-          onOpenMobileMenu={() => setMobileMenuOpen(true)}
-        />
+          {/* Global Persistent Bottom Waveform Player (visible across all views) */}
+          <BottomWaveformPlayer
+            theme={theme}
+            uiLang={uiLang}
+            sidebarCollapsed={sidebarCollapsed}
+          />
+
+          {/* Mobile Bottom Navigation Bar */}
+          <MobileBottomNav
+            activeView={activeView}
+            mobileMenuOpen={mobileMenuOpen}
+            uiLang={uiLang}
+            projectCount={allProjects.length}
+            customVoiceCount={customVoices.length}
+            pendingRequestCount={isAdmin ? pendingRequestCount : 0}
+            onSelectView={(view) => {
+              setActiveView(view);
+              setMobileMenuOpen(false);
+            }}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          />
+          {/* Shared ElevenLabs-Parity Studio Modals */}
+          <GlossaryPanel
+            open={showGlossary}
+            onClose={() => setShowGlossary(false)}
+            rules={glossaryRules}
+            onChangeRules={handleChangeGlossaryRules}
+          />
+          <ChaptersStudioPanel
+            open={showChapters}
+            onClose={() => setShowChapters(false)}
+            speakerChannels={speakerChannels}
+            targetLang={targetLang}
+            elevenLabs={elevenLabs}
+            glossaryRules={glossaryRules}
+            onNotify={showToast}
+          />
+          <VoiceRecorderModal
+            open={showRecorder}
+            onClose={() => setShowRecorder(false)}
+            targetSegment={recorderTargetSeg}
+            onUseRecording={(_blob, _dur, seg) => {
+              const sec = seg ? seg.start : timelineCursorSec;
+              setTimelineMarkers((prev) => [
+                ...prev,
+                {
+                  id: `mic_${Date.now()}`,
+                  timeSec: sec,
+                  label: seg ? `მიკროფონი #${seg.id}` : 'მიკროფონის ჩანაწერი',
+                  kind: 'recording',
+                },
+              ]);
+            }}
+            onNotify={showToast}
+          />
+          <VoiceCloneSfxPanel
+            open={showCloneSfx}
+            onClose={() => setShowCloneSfx(false)}
+            elevenLabs={elevenLabs}
+            onSfxGenerated={(_blob, prompt) => {
+              setTimelineMarkers((prev) => [
+                ...prev,
+                {
+                  id: `sfx_${Date.now()}`,
+                  timeSec: timelineCursorSec,
+                  label: `SFX: ${prompt.slice(0, 32)}`,
+                  kind: 'sfx',
+                },
+              ]);
+            }}
+            onNotify={showToast}
+          />
+          <CreatorSuiteModal
+            open={creatorSuiteOpen}
+            initialTab={creatorSuiteTab}
+            onClose={() => setCreatorSuiteOpen(false)}
+            health={health}
+            activeJobId={job?.jobId || null}
+            activeJobDuration={job?.duration || 0}
+            projectTitle={job?.sourceName || 'DubSync პროექტი'}
+            segments={segments}
+            speakerChannels={speakerChannels}
+            targetLang={targetLang}
+            hasMp4={Boolean(job?.hasMp4)}
+            hasAudioOutput={Boolean(job?.hasMp3 || job?.hasMixMp3)}
+            onApplyNormalizedTts={(updates) => {
+              const map = new Map(updates.map((u) => [u.id, u.tts_text]));
+              setSegments((prev) =>
+                prev.map((s) => (map.has(s.id) ? { ...s, tts_text: map.get(s.id)! } : s)),
+              );
+            }}
+            onLoadPodcastIntoStudio={(lines) => {
+              const jsonPayload = JSON.stringify(
+                {
+                  title: 'AI პოდკასტი (2 წამყვანი)',
+                  segments: lines.map((ln) => ({
+                    speaker: ln.speaker,
+                    channelId: ln.channelId,
+                    emotion: ln.emotion,
+                    pauseAfterMs: ln.pauseAfterMs,
+                    text: ln.text,
+                    tts_text: ln.tts_text,
+                  })),
+                },
+                null,
+                2,
+              );
+              setAudioExternalPrefill((prev) => ({ json: jsonPayload, key: prev.key + 1 }));
+              setActiveView('audio_studio');
+              showToast('2-კაციანი პოდკასტი ჩაიტვირთა აუდიო სტუდიაში!');
+            }}
+            onApplyDirectorPreset={(preset) => {
+              setSpeakerChannels((prev) =>
+                prev.map((ch, idx) =>
+                  idx === 0
+                    ? {
+                        ...ch,
+                        voiceProfile: preset.voiceProfile,
+                        rate: preset.rate,
+                        pitch: preset.pitch,
+                      }
+                    : ch,
+                ),
+              );
+              setSegments((prev) =>
+                prev.map((s) => (s.emotion ? s : { ...s, emotion: preset.emotion })),
+              );
+            }}
+            onApplyCommunityVoice={(cv) => {
+              setSpeakerChannels((prev) =>
+                prev.map((ch, idx) =>
+                  idx === 0
+                    ? {
+                        ...ch,
+                        name: cv.title,
+                        voiceProfile: cv.voiceProfile,
+                        voice: cv.baseVoice,
+                        rate: cv.rate,
+                        pitch: cv.pitch,
+                      }
+                    : ch,
+                ),
+              );
+            }}
+            onOpenShareToken={(token) => setActiveShareToken(token)}
+          />
+        </div>
       </div>
-    </div>
+    </GlobalAudioPlayerProvider>
   );
 }

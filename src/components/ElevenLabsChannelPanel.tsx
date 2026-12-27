@@ -257,12 +257,12 @@ export function ElevenLabsChannelPanel({
   const exceedsQuota = Boolean(sub && estimatedChars > sub.remainingCharacters);
 
   return (
-    <div className="space-y-4 rounded-xl border border-[#b8862d]/30 dark:border-[#d4a853]/25 bg-slate-50/90 dark:bg-[#080c14] p-3.5 sm:p-4">
+    <div className="space-y-4 rounded-xl border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-slate-50/90 dark:bg-[#080c14] p-3.5 sm:p-4">
       {/* 1. API Key Connection & Quota Strip */}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
-            <KeyRound className="h-3.5 w-3.5 text-[#9a6b15] dark:text-[#e8c474]" />
+            <KeyRound className="h-3.5 w-3.5 text-slate-900 dark:text-slate-100" />
             <span>{txt.apiTitle}</span>
             {elevenLabs.connected && (
               <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
@@ -271,7 +271,7 @@ export function ElevenLabsChannelPanel({
               </span>
             )}
             {elevenLabs.usingServerKey && (
-              <span className="rounded-md border border-[#d4a853]/30 bg-[#d4a853]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#855c12] dark:text-[#f4d794]">
+              <span className="rounded-md border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 px-1.5 py-0.5 text-[10px] font-medium text-slate-900 dark:text-slate-100">
                 {txt.serverKeyBadge}
               </span>
             )}
@@ -294,7 +294,7 @@ export function ElevenLabsChannelPanel({
               placeholder={txt.keyPlaceholder}
               autoComplete="off"
               spellCheck={false}
-              className="w-full rounded-xl border border-slate-900/12 dark:border-white/[0.1] bg-white dark:bg-[#05080f] py-2 pl-3 pr-9 font-mono text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-[#d4a853]/60 focus:outline-none"
+              className="w-full rounded-xl border border-slate-900/12 dark:border-white/[0.1] bg-white dark:bg-[#080b12] py-2 pl-3 pr-9 font-mono text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
             />
             <button
               type="button"
@@ -365,7 +365,7 @@ export function ElevenLabsChannelPanel({
                   className={`font-mono text-[11px] font-semibold tabular-nums ${
                     exceedsQuota
                       ? 'text-rose-600 dark:text-rose-400'
-                      : 'text-[#855c12] dark:text-[#f4d794]'
+                      : 'text-slate-900 dark:text-slate-100'
                   }`}
                 >
                   {txt.projectEstimate}: ~{estimatedChars.toLocaleString()} {txt.chars}
@@ -404,10 +404,10 @@ export function ElevenLabsChannelPanel({
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                <Volume2 className="h-3.5 w-3.5 text-[#9a6b15] dark:text-[#e8c474]" />
+                <Volume2 className="h-3.5 w-3.5 text-slate-900 dark:text-slate-100" />
                 <span>{txt.voiceCatalog}</span>
               </div>
-              <div className="flex w-full sm:w-auto max-w-full flex-wrap items-center gap-1 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#05080f] p-0.5 text-[11px]">
+              <div className="flex w-full sm:w-auto max-w-full flex-wrap items-center gap-1 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#080b12] p-0.5 text-[11px]">
                 {(
                   [
                     { id: 'all', label: `${txt.filterAll} (${elevenLabs.voices.length})` },
@@ -421,7 +421,7 @@ export function ElevenLabsChannelPanel({
                     onClick={() => setCategoryFilter(tab.id)}
                     className={`rounded-md px-2 py-1 font-medium transition-colors cursor-pointer ${
                       categoryFilter === tab.id
-                        ? 'bg-[#d4a853]/20 text-[#855c12] dark:text-[#f4d794]'
+                        ? 'bg-[#d4a853]/12 text-slate-900 dark:text-slate-100'
                         : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                     }`}
                   >
@@ -438,7 +438,7 @@ export function ElevenLabsChannelPanel({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={txt.searchPlaceholder}
-                className="w-full rounded-xl border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#05080f] py-2 pl-8 pr-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-[#d4a853]/50 focus:outline-none"
+                className="w-full rounded-xl border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#080b12] py-2 pl-8 pr-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
               />
             </div>
 
@@ -462,7 +462,7 @@ export function ElevenLabsChannelPanel({
                       key={voice.voiceId}
                       className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition-all ${
                         active
-                          ? 'border-[#b8862d]/60 dark:border-[#d4a853]/55 bg-[#d4a853]/14'
+                          ? 'border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12'
                           : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#060911] hover:border-slate-900/20 dark:hover:border-white/15'
                       }`}
                     >
@@ -474,7 +474,7 @@ export function ElevenLabsChannelPanel({
                         <span
                           className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-[10px] ${
                             active
-                              ? 'border-[#d4a853] bg-[#d4a853] text-[#0b0e15]'
+                              ? 'border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853] text-[#0b0e15]'
                               : 'border-slate-300 dark:border-white/15 text-transparent'
                           }`}
                         >
@@ -486,7 +486,7 @@ export function ElevenLabsChannelPanel({
                               {voice.name}
                             </span>
                             {isMine && (
-                              <span className="shrink-0 rounded bg-[#d4a853]/20 px-1.5 py-0.5 text-[9px] font-semibold text-[#855c12] dark:text-[#f4d794]">
+                              <span className="shrink-0 rounded bg-[#d4a853]/12 px-1.5 py-0.5 text-[9px] font-semibold text-slate-900 dark:text-slate-100">
                                 {txt.clonedBadge}
                               </span>
                             )}
@@ -524,7 +524,7 @@ export function ElevenLabsChannelPanel({
           <div className="space-y-3 border-t border-slate-900/10 dark:border-white/[0.07] pt-3">
             <div className="space-y-1.5">
               <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                <Sparkles className="h-3.5 w-3.5 text-[#9a6b15] dark:text-[#e8c474]" />
+                <Sparkles className="h-3.5 w-3.5 text-slate-900 dark:text-slate-100" />
                 <span>{txt.modelLabel}</span>
               </label>
               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -538,7 +538,7 @@ export function ElevenLabsChannelPanel({
                       onClick={() => handleModelChange(m.id)}
                       className={`rounded-xl border px-3 py-2 text-left transition-all cursor-pointer ${
                         selected
-                          ? 'border-[#b8862d]/60 dark:border-[#d4a853]/55 bg-[#d4a853]/14 text-slate-900 dark:text-slate-50'
+                          ? 'border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 text-slate-900 dark:text-slate-50'
                           : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#060911] text-slate-700 dark:text-slate-300 hover:border-slate-900/20 dark:hover:border-white/15'
                       }`}
                     >
@@ -577,7 +577,7 @@ export function ElevenLabsChannelPanel({
                   </span>
                 </div>
                 {activeModel.discreteStability ? (
-                  <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-1 rounded-xl border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#05080f] p-1">
+                  <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-1 rounded-xl border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#080b12] p-1">
                     {(
                       [
                         { val: 0.0, label: txt.creative },

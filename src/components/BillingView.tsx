@@ -209,7 +209,7 @@ export function BillingView({
             <div className="text-xs text-slate-600 dark:text-slate-400">
               {t.billing.activePlan}
             </div>
-            <div className="mt-1 flex items-center gap-2 text-base font-semibold text-[#7c5310] dark:text-[#f4d794]">
+            <div className="mt-1 flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
               <Crown className="h-4 w-4 shrink-0" />
               <span>{t.plans[currentPlan]}</span>
             </div>
@@ -315,7 +315,7 @@ export function BillingView({
                 <ul className="space-y-2 border-t border-slate-900/10 dark:border-white/[0.07] pt-4 text-xs text-slate-700 dark:text-slate-300">
                   {localized.features.map((feat) => (
                     <li key={feat} className="flex items-start gap-2">
-                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#9a6b15] dark:text-[#e8c474]" />
+                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-900 dark:text-slate-100" />
                       <span>{feat}</span>
                     </li>
                   ))}
@@ -355,7 +355,7 @@ export function BillingView({
                     className={`flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-center text-xs font-semibold leading-snug transition-all cursor-pointer ${
                       tier.id === 'pro'
                         ? 'btn-vip-gold'
-                        : 'border border-[#d4a853]/40 bg-[#d4a853]/12 text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20'
+                        : 'border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 text-slate-900 dark:text-slate-100 hover:bg-[#d4a853]/12'
                     }`}
                   >
                     <span>
@@ -398,7 +398,7 @@ export function BillingView({
             onChange={(e) => setNote(e.target.value)}
             maxLength={400}
             placeholder={t.billing.reqNotePlaceholder}
-            className="studio-inset w-full rounded-xl p-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-600 focus:border-[#d4a853]/60 focus:outline-none"
+            className="studio-inset w-full rounded-xl p-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-600 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
           />
 
           <div className="flex justify-end">
@@ -445,7 +445,7 @@ export function BillingView({
                         ? 'text-emerald-700 dark:text-emerald-400'
                         : req.status === 'rejected'
                           ? 'text-rose-600 dark:text-rose-400'
-                          : 'text-[#9a6b15] dark:text-[#e8c474]'
+                          : 'text-slate-900 dark:text-slate-100'
                     }
                   >
                     {reqStatusLabels[req.status]}

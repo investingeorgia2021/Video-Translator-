@@ -8,6 +8,7 @@ import {
   Music,
   Play,
   Plus,
+  RotateCcw,
   ShieldCheck,
   Sliders,
   Sparkles,
@@ -15,9 +16,11 @@ import {
   Upload,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ElevenLabsState } from '../hooks/useElevenLabs';
+import { useCustomVoices } from '../hooks/useCustomVoices';
 import { getTargetLangDisplayName, getUiText } from '../i18n/translations';
 import {
   DEFAULT_SPEAKER_CHANNELS,
@@ -27,9 +30,11 @@ import {
   getTargetLanguageSpec,
   getVoiceForProfileAndLanguage,
   getVoiceProfileSpec,
+  isGttsSupported,
   type DurationFitMeasureMode,
   type HealthResponse,
   type JobStatusResponse,
+  type MasteringPresetId,
   type MixMode,
   type Segment,
   type SpeakerChannel,
@@ -38,7 +43,7 @@ import {
   type UiLanguageCode,
   type VoiceProfileId,
 } from '../shared/dubsync';
-import { safeFetchAudioBlob } from '../utils/safeFetch';
+import { safeFetchAudioBlob, type ClientUploadState } from '../utils/safeFetch';
 import { ElevenLabsChannelPanel } from './ElevenLabsChannelPanel';
 
 export interface TtsMixSettings {
@@ -55,6 +60,7 @@ export interface TtsMixSettings {
   aiFitMeasureMode: DurationFitMeasureMode;
   strictSync: boolean;
   embedSubtitles: boolean;
+  masteringPreset: MasteringPresetId;
 }
 
 interface StepTtsMixCardProps {
@@ -69,6 +75,9 @@ interface StepTtsMixCardProps {
   onChangeSettings: (patch: Partial<TtsMixSettings>) => void;
   onChangeSpeakerChannels: (next: SpeakerChannel[]) => void;
   onUploadBgAudio: (file: File) => Promise<void>;
+  bgUploadState?: ClientUploadState;
+  onCancelBgUpload?: () => void;
+  onRetryBgUpload?: () => void;
   onStartRender: () => Promise<void>;
   isRendering: boolean;
   targetLang: TargetLanguageCode;
@@ -166,13 +175,29 @@ export function StepTtsMixCard({
   onChangeSettings,
   onChangeSpeakerChannels,
   onUploadBgAudio,
+  bgUploadState,
+  onCancelBgUpload,
+  onRetryBgUpload,
   onStartRender,
   isRendering,
   targetLang,
   uiLang,
 }: StepTtsMixCardProps) {
   const t = getUiText(uiLang);
+  const { voices: customVoices } = useCustomVoices();
+  const gttsSupported = isGttsSupported(targetLang);
   const [previewLoading, setPreviewLoading] = useState(false);
+
+  useEffect(() => {
+    if (!gttsSupported && settings.ttsEngine === 'gtts') {
+      onChangeSettings({ ...settings, ttsEngine: 'edge' });
+    }
+    if (!gttsSupported && speakerChannels.some((c) => c.ttsEngine === 'gtts')) {
+      onChangeSpeakerChannels(
+        speakerChannels.map((c) => (c.ttsEngine === 'gtts' ? { ...c, ttsEngine: 'edge' } : c)),
+      );
+    }
+  }, [gttsSupported]);
   const [previewChannelId, setPreviewChannelId] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -384,6 +409,7 @@ export function StepTtsMixCard({
           rate: ch?.rate ?? settings.rate,
           pitch: ch?.pitch ?? settings.pitch,
           voiceProfile: ch?.voiceProfile,
+          customVoiceProfile: ch?.customVoiceProfile,
           elevenLabs: ch?.elevenLabs,
           targetLang,
         }),
@@ -448,7 +474,7 @@ export function StepTtsMixCard({
           aria-expanded={isOpen}
           className="flex flex-1 min-w-0 items-start gap-3 text-left cursor-pointer group"
         >
-          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/[0.09] bg-white dark:bg-[#080b12] font-mono text-xs font-semibold text-[#9a6b15] dark:text-[#e8c474] group-hover:border-[#d4a853]/50 transition-colors">
+          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-900/12 dark:border-white/[0.09] bg-white dark:bg-[#080b12] font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 group-hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 transition-colors">
             03
           </span>
           <div className="min-w-0">
@@ -477,7 +503,7 @@ export function StepTtsMixCard({
         <>
           {/* One-Click Studio Mastering Presets Strip */}
           <div className="border-b border-slate-900/10 dark:border-white/[0.06] bg-slate-100/80 dark:bg-[#090d16]/85 px-4 py-3.5 sm:px-6">
-            <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-[#9a6b15] dark:text-[#e8c474]">
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-900 dark:text-slate-100">
               <Sparkles className="h-3.5 w-3.5 shrink-0" />
               <span>სწრაფი მასტერინგ-პრესეტები (1 კლიკით)</span>
             </div>
@@ -491,7 +517,7 @@ export function StepTtsMixCard({
                     onClick={() => applyPreset(preset)}
                     className={`rounded-xl border px-3.5 py-2.5 text-left transition-all cursor-pointer ${
                       selected
-                        ? 'border-[#d4a853]/50 bg-[#d4a853]/12 text-slate-900 dark:text-slate-50'
+                        ? 'border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 text-slate-900 dark:text-slate-50'
                         : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] text-slate-700 dark:text-slate-300 hover:border-slate-900/20 dark:hover:border-white/15 hover:bg-slate-50 dark:hover:bg-[#0d121d]'
                     }`}
                   >
@@ -507,7 +533,7 @@ export function StepTtsMixCard({
           <div className="border-b border-slate-900/10 dark:border-white/[0.06] bg-slate-100/70 dark:bg-[#070a11] px-4 py-4 sm:px-6 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                <Mic2 className="h-4 w-4 text-[#9a6b15] dark:text-[#e8c474] shrink-0" />
+                <Mic2 className="h-4 w-4 text-slate-900 dark:text-slate-100 shrink-0" />
                 <span>{t.mixer.channelsTitle}</span>
                 <span className="font-mono text-slate-500 tabular-nums">
                   · {speakerChannels.length} / {MAX_SPEAKER_CHANNELS}
@@ -517,7 +543,7 @@ export function StepTtsMixCard({
                 <button
                   type="button"
                   onClick={addSpeakerChannel}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#d4a853]/35 bg-[#d4a853]/10 px-2.5 py-1 text-xs font-medium text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 px-2.5 py-1 text-xs font-medium text-slate-900 dark:text-slate-100 hover:bg-[#d4a853]/12 transition-colors cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>{t.mixer.addChannel}</span>
@@ -538,8 +564,8 @@ export function StepTtsMixCard({
                     onClick={() => setSelectedChannelId(ch.id)}
                     className={`rounded-xl border p-3 transition-all cursor-pointer ${
                       isSelected
-                        ? 'border-[#d4a853]/55 bg-[#d4a853]/[0.08]'
-                        : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#0b101b] hover:border-slate-900/20 dark:hover:border-white/15'
+                        ? 'border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12'
+                        : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] hover:border-slate-900/20 dark:hover:border-white/15'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -572,19 +598,68 @@ export function StepTtsMixCard({
                     </div>
 
                     <select
-                      value={ch.voiceProfile || 'man'}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) =>
-                        handleSelectProfile(ch.id, e.target.value as VoiceProfileId)
+                      value={
+                        ch.customVoiceId ? `cv:${ch.customVoiceId}` : ch.voiceProfile || 'man'
                       }
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val.startsWith('cv:')) {
+                          const cvId = val.slice(3);
+                          const cv = customVoices.find((v) => v.id === cvId);
+                          if (cv) {
+                            if (cv.engine === 'elevenlabs' && cv.externalVoiceId) {
+                              updateChannel(ch.id, {
+                                ttsEngine: 'elevenlabs',
+                                voice: cv.externalVoiceId,
+                                customVoiceId: cv.id,
+                                customVoiceProfile: undefined,
+                                elevenLabs: {
+                                  ...(ch.elevenLabs || createDefaultElevenLabsSettings(targetLang)),
+                                  voiceName: cv.name,
+                                },
+                              });
+                            } else {
+                              updateChannel(ch.id, {
+                                ttsEngine: 'edge',
+                                voice: cv.baseVoice,
+                                rate: cv.acousticProfile.rateOffsetPct,
+                                pitch: cv.acousticProfile.pitchOffsetHz,
+                                customVoiceId: cv.id,
+                                customVoiceProfile: cv.acousticProfile,
+                              });
+                            }
+                          }
+                          return;
+                        }
+                        updateChannel(ch.id, {
+                          customVoiceId: undefined,
+                          customVoiceProfile: undefined,
+                        });
+                        handleSelectProfile(ch.id, val as VoiceProfileId);
+                      }}
                       aria-label={`${ch.name} პერსონაჟის ხმა`}
-                      className="mt-2 w-full min-w-0 max-w-full rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2 py-1.5 text-[11px] text-slate-800 dark:text-slate-200 focus:border-[#d4a853]/60 focus:outline-none"
+                      className="mt-2 w-full min-w-0 max-w-full rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2 py-1.5 text-[11px] text-slate-800 dark:text-slate-200 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
                     >
-                      {VOICE_PROFILES.map((prof) => (
-                        <option key={prof.id} value={prof.id}>
-                          {prof.label}
-                        </option>
-                      ))}
+                      <optgroup label="სტანდარტული ხმები">
+                        {VOICE_PROFILES.map((prof) => (
+                          <option key={prof.id} value={prof.id}>
+                            {prof.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                      {customVoices.some((v) => v.engine !== 'replicate_xtts') && (
+                        <optgroup label="ჩემი ხმები">
+                          {customVoices
+                            .filter((v) => v.engine !== 'replicate_xtts')
+                            .map((cv) => (
+                              <option key={cv.id} value={`cv:${cv.id}`}>
+                                ★ {cv.name} (
+                                {cv.engine === 'elevenlabs' ? 'ElevenLabs' : 'ლოკალური'})
+                              </option>
+                            ))}
+                        </optgroup>
+                      )}
                     </select>
 
                     <div className="mt-2 flex items-center justify-between font-mono text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
@@ -631,7 +706,7 @@ export function StepTtsMixCard({
                           }}
                           className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold cursor-pointer ${
                             ch.solo
-                              ? 'border-[#d4a853]/60 bg-[#d4a853]/25 text-[#7c5310] dark:text-[#f4d794]'
+                              ? 'border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 text-slate-900 dark:text-slate-100'
                               : 'border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                           }`}
                           title="მხოლოდ ეს არხი (Solo)"
@@ -647,7 +722,7 @@ export function StepTtsMixCard({
                           e.stopPropagation();
                           void handleVoicePreview(ch);
                         }}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2 py-0.5 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#d4a853]/50 hover:text-[#7c5310] dark:hover:text-[#f4d794] cursor-pointer disabled:opacity-45"
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2 py-0.5 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-slate-900 dark:text-slate-100 cursor-pointer disabled:opacity-45"
                       >
                         {previewLoading && previewChannelId === ch.id ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -669,7 +744,7 @@ export function StepTtsMixCard({
             <div className="space-y-5 lg:col-span-6 min-w-0">
               <div>
                 <h3 className="mb-3 flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  <Volume2 className="h-4 w-4 text-[#9a6b15] dark:text-[#e8c474]" />
+                  <Volume2 className="h-4 w-4 text-slate-900 dark:text-slate-100" />
                   <span>
                     {uiLang === 'en' ? 'Voice Engine' : uiLang === 'ru' ? 'Голосовой движок' : 'ხმის ძრავი'} — {selectedChannel?.name || 'Speaker 1'}
                   </span>
@@ -681,7 +756,7 @@ export function StepTtsMixCard({
                     onClick={() => handleEngineSwitch('edge')}
                     className={`flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all cursor-pointer ${
                       (selectedChannel?.ttsEngine || settings.ttsEngine) === 'edge'
-                        ? 'border-[#d4a853]/55 bg-[#d4a853]/[0.09] text-slate-900 dark:text-slate-50'
+                        ? 'border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 text-slate-900 dark:text-slate-50'
                         : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] text-slate-700 dark:text-slate-300 hover:border-slate-900/20 dark:hover:border-white/15'
                     }`}
                   >
@@ -704,11 +779,19 @@ export function StepTtsMixCard({
 
                   <button
                     type="button"
+                    disabled={!gttsSupported}
+                    title={
+                      gttsSupported
+                        ? undefined
+                        : 'Google უფასო TTS ქართულ ენას არ უჭერს მხარს — გამოიყენეთ Edge Neural (0 ₾)'
+                    }
                     onClick={() => handleEngineSwitch('gtts')}
-                    className={`flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all cursor-pointer ${
-                      (selectedChannel?.ttsEngine || settings.ttsEngine) === 'gtts'
-                        ? 'border-[#d4a853]/55 bg-[#d4a853]/[0.09] text-slate-900 dark:text-slate-50'
-                        : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] text-slate-700 dark:text-slate-300 hover:border-slate-900/20 dark:hover:border-white/15'
+                    className={`flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all ${
+                      !gttsSupported
+                        ? 'cursor-not-allowed opacity-55 border-slate-900/10 dark:border-white/[0.06] bg-slate-100/50 dark:bg-[#0b101b]/70 text-slate-500'
+                        : (selectedChannel?.ttsEngine || settings.ttsEngine) === 'gtts'
+                          ? 'cursor-pointer border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 text-slate-900 dark:text-slate-50'
+                          : 'cursor-pointer border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] text-slate-700 dark:text-slate-300 hover:border-slate-900/20 dark:hover:border-white/15'
                     }`}
                   >
                     <div className="min-w-0">
@@ -716,15 +799,21 @@ export function StepTtsMixCard({
                         Google Translate TTS — {t.common.free}
                       </div>
                       <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                        {uiLang === 'en'
-                          ? `Fast, reliable free synthesis (${targetLangSpec.labelEn})`
-                          : uiLang === 'ru'
-                            ? `Быстрый бесплатный синтез (${targetLangSpec.nativeName})`
-                            : `სწრაფი და სტაბილური უფასო სინთეზი (${targetLangSpec.labelKa}) ავტომატური დაყოფით`}
+                        {gttsSupported
+                          ? uiLang === 'en'
+                            ? `Fast, reliable free synthesis (${targetLangSpec.labelEn})`
+                            : uiLang === 'ru'
+                              ? `Быстрый бесплатный синтез (${targetLangSpec.nativeName})`
+                              : `სწრაფი და სტაბილური უფასო სინთეზი (${targetLangSpec.labelKa}) ავტომატური დაყოფით`
+                          : uiLang === 'en'
+                            ? 'Not supported for Georgian (HTTP 400) — use Edge Neural (0 ₾).'
+                            : uiLang === 'ru'
+                              ? 'Не поддерживает грузинский (HTTP 400) — используйте Edge Neural (0 ₾).'
+                              : 'ქართულს არ უჭერს მხარს (HTTP 400) — გამოიყენეთ Edge Neural (0 ₾).'}
                       </div>
                     </div>
-                    <span className="font-mono text-xs font-medium text-emerald-700 dark:text-emerald-400 shrink-0">
-                      0 ₾
+                    <span className={`font-mono text-xs font-medium shrink-0 ${gttsSupported ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500'}`}>
+                      {gttsSupported ? '0 ₾' : 'N/A'}
                     </span>
                   </button>
 
@@ -743,9 +832,9 @@ export function StepTtsMixCard({
                     onClick={() => handleEngineSwitch('gemini')}
                     className={`flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all ${
                       !health?.geminiConfigured
-                        ? 'cursor-not-allowed border-slate-900/8 dark:border-white/[0.05] bg-slate-100/60 dark:bg-[#080b12]/50 text-slate-500'
+                        ? 'cursor-not-allowed border-slate-900/8 dark:border-white/[0.05] bg-slate-100/60 dark:bg-[#0b101b]/70 text-slate-500'
                         : (selectedChannel?.ttsEngine || settings.ttsEngine) === 'gemini'
-                          ? 'cursor-pointer border-[#d4a853]/55 bg-[#d4a853]/[0.09] text-slate-900 dark:text-slate-50'
+                          ? 'cursor-pointer border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 text-slate-900 dark:text-slate-50'
                           : 'cursor-pointer border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] text-slate-700 dark:text-slate-300 hover:border-slate-900/20 dark:hover:border-white/15'
                     }`}
                   >
@@ -775,8 +864,8 @@ export function StepTtsMixCard({
                     onClick={() => handleEngineSwitch('elevenlabs')}
                     className={`flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all cursor-pointer ${
                       (selectedChannel?.ttsEngine || settings.ttsEngine) === 'elevenlabs'
-                        ? 'border-[#d4a853]/60 bg-[#d4a853]/[0.11] text-slate-900 dark:text-slate-50'
-                        : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] text-slate-700 dark:text-slate-300 hover:border-[#d4a853]/35'
+                        ? 'border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 text-slate-900 dark:text-slate-50'
+                        : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] text-slate-700 dark:text-slate-300 hover:border-[#b8862d]/40 dark:border-[#d4a853]/35'
                     }`}
                   >
                     <div className="min-w-0">
@@ -801,7 +890,7 @@ export function StepTtsMixCard({
                       className={`font-mono text-xs font-medium shrink-0 ${
                         elevenLabs.connected
                           ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-[#9a6b15] dark:text-[#e8c474]'
+                          : 'text-slate-900 dark:text-slate-100'
                       }`}
                     >
                       {elevenLabs.connected ? '✓ LIVE' : 'API KEY'}
@@ -823,7 +912,7 @@ export function StepTtsMixCard({
                       id="edge-voice-select"
                       value={selectedChannel?.voice || settings.voice}
                       onChange={(e) => handleManualChange({ voice: e.target.value })}
-                      className="studio-inset w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                      className="studio-inset w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
                     >
                       {edgeVoices.map((v) => (
                         <option key={v.id} value={v.id}>
@@ -839,7 +928,7 @@ export function StepTtsMixCard({
                         <span className="text-slate-600 dark:text-slate-400">
                           {uiLang === 'en' ? 'Speech Rate' : uiLang === 'ru' ? 'Темп речи' : 'მეტყველების ტემპი'}
                         </span>
-                        <span className="font-mono text-[#9a6b15] dark:text-[#e8c474] tabular-nums">
+                        <span className="font-mono text-slate-900 dark:text-slate-100 tabular-nums">
                           {(selectedChannel?.rate ?? settings.rate) >= 0
                             ? `+${selectedChannel?.rate ?? settings.rate}%`
                             : `${selectedChannel?.rate ?? settings.rate}%`}
@@ -861,7 +950,7 @@ export function StepTtsMixCard({
                         <span className="text-slate-600 dark:text-slate-400">
                           {uiLang === 'en' ? 'Pitch' : uiLang === 'ru' ? 'Тон (Pitch)' : 'ტონალობა (Pitch)'}
                         </span>
-                        <span className="font-mono text-[#9a6b15] dark:text-[#e8c474] tabular-nums">
+                        <span className="font-mono text-slate-900 dark:text-slate-100 tabular-nums">
                           {(selectedChannel?.pitch ?? settings.pitch) >= 0
                             ? `+${selectedChannel?.pitch ?? settings.pitch} Hz`
                             : `${selectedChannel?.pitch ?? settings.pitch} Hz`}
@@ -893,7 +982,7 @@ export function StepTtsMixCard({
                     id="gemini-voice-select"
                     value={selectedChannel?.voice || settings.voice}
                     onChange={(e) => handleManualChange({ voice: e.target.value })}
-                    className="studio-inset w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#d4a853]/60 focus:outline-none"
+                    className="studio-inset w-full min-w-0 max-w-full rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none"
                   >
                     {GEMINI_VOICES.map((v) => (
                       <option key={v.id} value={v.id}>
@@ -940,7 +1029,7 @@ export function StepTtsMixCard({
                   type="button"
                   disabled={previewLoading}
                   onClick={() => void handleVoicePreview()}
-                  className="inline-flex items-center gap-2 rounded-xl border border-[#d4a853]/35 bg-[#d4a853]/10 px-4 py-2 text-xs font-medium text-[#7c5310] dark:text-[#f4d794] hover:bg-[#d4a853]/20 transition-colors cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-2 rounded-xl border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 px-4 py-2 text-xs font-medium text-slate-900 dark:text-slate-100 hover:bg-[#d4a853]/12 transition-colors cursor-pointer disabled:opacity-50"
                 >
                   {previewLoading ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -995,7 +1084,7 @@ export function StepTtsMixCard({
                             <div>
                               <div className="mb-1.5 flex justify-between text-xs">
                                 <span className="text-slate-600 dark:text-slate-400">{t.mixer.bgVolumeLabel}</span>
-                                <span className="font-mono text-[#9a6b15] dark:text-[#e8c474] tabular-nums">
+                                <span className="font-mono text-slate-900 dark:text-slate-100 tabular-nums">
                                   {Math.round(settings.musicVolume * 100)}%
                                 </span>
                               </div>
@@ -1015,7 +1104,7 @@ export function StepTtsMixCard({
                             <div>
                               <div className="mb-1.5 flex justify-between text-xs">
                                 <span className="text-slate-600 dark:text-slate-400">{t.mixer.vocalSuppressionLabel}</span>
-                                <span className="font-mono text-[#9a6b15] dark:text-[#e8c474]">{suppressionLabel}</span>
+                                <span className="font-mono text-slate-900 dark:text-slate-100">{suppressionLabel}</span>
                               </div>
                               <input
                                 type="range"
@@ -1038,7 +1127,7 @@ export function StepTtsMixCard({
                   <label
                     className={`block rounded-xl border px-4 py-3 transition-all cursor-pointer ${
                       settings.mixMode === 'pure_georgian'
-                        ? 'border-[#d4a853]/50 bg-[#d4a853]/[0.07]'
+                        ? 'border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12'
                         : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] hover:border-slate-900/20 dark:hover:border-white/15'
                     }`}
                   >
@@ -1065,7 +1154,7 @@ export function StepTtsMixCard({
                   <label
                     className={`block rounded-xl border px-4 py-3 transition-all cursor-pointer ${
                       settings.mixMode === 'custom_bg_or_ai'
-                        ? 'border-[#d4a853]/50 bg-[#d4a853]/[0.07]'
+                        ? 'border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12'
                         : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] hover:border-slate-900/20 dark:hover:border-white/15'
                     }`}
                   >
@@ -1093,7 +1182,10 @@ export function StepTtsMixCard({
                                 type="file"
                                 accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg"
                                 className="hidden"
-                                onChange={(e) => void handleBgFileSelect(e.target.files?.[0])}
+                                onChange={(e) => {
+                                  void handleBgFileSelect(e.target.files?.[0]);
+                                  e.target.value = '';
+                                }}
                               />
                               <div className="flex items-center gap-2 text-xs min-w-0">
                                 {job.hasCustomBg ? (
@@ -1111,11 +1203,17 @@ export function StepTtsMixCard({
                               </div>
                               <button
                                 type="button"
-                                disabled={bgUploading}
+                                disabled={
+                                  bgUploading ||
+                                  bgUploadState?.phase === 'uploading' ||
+                                  bgUploadState?.phase === 'assembling'
+                                }
                                 onClick={() => bgInputRef.current?.click()}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/10 bg-slate-100 dark:bg-[#101522] px-3 py-1.5 text-xs text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/10 bg-slate-100 dark:bg-[#101522] px-3 py-1.5 text-xs text-slate-800 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
                               >
-                                {bgUploading ? (
+                                {bgUploading ||
+                                bgUploadState?.phase === 'uploading' ||
+                                bgUploadState?.phase === 'assembling' ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                 ) : (
                                   <Upload className="h-3.5 w-3.5" />
@@ -1124,8 +1222,62 @@ export function StepTtsMixCard({
                               </button>
                             </div>
 
+                            {bgUploadState && bgUploadState.phase !== 'idle' && (
+                              <div className="rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#0a0f1a] p-2.5 space-y-1.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                  <span className="font-medium text-slate-700 dark:text-slate-200 truncate">
+                                    {bgUploadState.phase === 'uploading' && t.mixer.bgUploading}
+                                    {bgUploadState.phase === 'assembling' && t.mixer.bgAssembling}
+                                    {bgUploadState.phase === 'canceled' && t.mixer.bgUploadCanceled}
+                                    {bgUploadState.phase === 'error' && (bgUploadState.error || t.mixer.bgUploading)}
+                                  </span>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                                      {bgUploadState.percent}%
+                                    </span>
+                                    {(bgUploadState.phase === 'uploading' ||
+                                      bgUploadState.phase === 'assembling') &&
+                                      onCancelBgUpload && (
+                                        <button
+                                          type="button"
+                                          onClick={onCancelBgUpload}
+                                          className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                                        >
+                                          <X className="h-3 w-3 shrink-0" />
+                                          <span>{t.mixer.bgUploadCancel}</span>
+                                        </button>
+                                      )}
+                                    {(bgUploadState.phase === 'error' ||
+                                      bgUploadState.phase === 'canceled') &&
+                                      onRetryBgUpload && (
+                                        <button
+                                          type="button"
+                                          onClick={onRetryBgUpload}
+                                          className="inline-flex items-center gap-1 rounded border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 px-2 py-0.5 text-[10px] font-semibold text-slate-900 dark:text-slate-100 hover:bg-[#d4a853]/12 cursor-pointer"
+                                        >
+                                          <RotateCcw className="h-3 w-3 shrink-0" />
+                                          <span>{t.mixer.bgUploadRetry}</span>
+                                        </button>
+                                      )}
+                                  </div>
+                                </div>
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/[0.08]">
+                                  <div
+                                    className={`h-full transition-all duration-200 ${
+                                      bgUploadState.phase === 'error'
+                                        ? 'bg-rose-500'
+                                        : bgUploadState.phase === 'canceled'
+                                          ? 'bg-slate-400'
+                                          : 'bg-gradient-to-r from-emerald-600 to-emerald-400'
+                                    }`}
+                                    style={{ width: `${Math.max(2, bgUploadState.percent)}%` }}
+                                  />
+                                </div>
+                              </div>
+                            )}
+
                             <div className="flex items-start gap-2 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#0a0f1a] px-3 py-2 text-[11px] text-slate-600 dark:text-slate-400">
-                              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#9c6e18] dark:text-[#e8c474]" />
+                              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-900 dark:text-slate-100" />
                               <span className="min-w-0 break-words">
                                 {health?.replicateConfigured
                                   ? t.mixer.replicateActive
@@ -1136,7 +1288,7 @@ export function StepTtsMixCard({
                             <div>
                               <div className="mb-1.5 flex justify-between text-xs">
                                 <span className="text-slate-600 dark:text-slate-400">{t.mixer.bgVolumeLabel}</span>
-                                <span className="font-mono text-[#9a6b15] dark:text-[#e8c474] tabular-nums">
+                                <span className="font-mono text-slate-900 dark:text-slate-100 tabular-nums">
                                   {Math.round(settings.musicVolume * 100)}%
                                 </span>
                               </div>
@@ -1165,7 +1317,7 @@ export function StepTtsMixCard({
           {/* Live Signal Chain Preview */}
           <div className="border-t border-slate-900/10 dark:border-white/[0.06] bg-slate-100/90 dark:bg-[#080b12]/90 px-4 py-3 sm:px-6">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 font-mono text-[11px] text-slate-600 dark:text-slate-400 break-words">
-              <span className="text-[#9a6b15] dark:text-[#e8c474] font-medium">{t.mixer.signalChainLabel}</span>
+              <span className="text-slate-900 dark:text-slate-100 font-medium">{t.mixer.signalChainLabel}</span>
               <span className="text-slate-800 dark:text-slate-200">{voiceShortName}</span>
               <ArrowRight className="h-3 w-3 text-slate-500 shrink-0" />
               <span className="text-slate-800 dark:text-slate-200">
@@ -1175,7 +1327,15 @@ export function StepTtsMixCard({
               <span className="text-slate-800 dark:text-slate-200">{mixChainLabel}</span>
               <ArrowRight className="h-3 w-3 text-slate-500 shrink-0" />
               <span className="text-emerald-700 dark:text-emerald-400">
-                H.264 MP4 + AAC 192k{settings.embedSubtitles ? ` + ${targetLang.toUpperCase()} VTT/SRT` : ''}
+                H.264 MP4 + AAC 192k
+                {settings.masteringPreset === 'reels_punch'
+                  ? ' · -12.5 LUFS'
+                  : settings.masteringPreset === 'podcast_warm'
+                    ? ' · -16 LUFS'
+                    : settings.masteringPreset === 'raw_none'
+                      ? ''
+                      : ' · -14 LUFS'}
+                {settings.embedSubtitles ? ` + ${targetLang.toUpperCase()} VTT/SRT/ASS` : ''}
               </span>
             </div>
           </div>
@@ -1189,7 +1349,7 @@ export function StepTtsMixCard({
                     <Sliders className="h-3.5 w-3.5 shrink-0 text-slate-600 dark:text-slate-400" />
                     <span>{t.mixer.maxSpeedLabel}</span>
                   </span>
-                  <span className="font-mono font-medium text-[#9a6b15] dark:text-[#e8c474] tabular-nums shrink-0">
+                  <span className="font-mono font-medium text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
                     {settings.maxAtempo.toFixed(2)}×
                   </span>
                 </div>
@@ -1213,7 +1373,7 @@ export function StepTtsMixCard({
                         ? 'Мин. пауза (без замедл.)'
                         : 'მინ. პაუზა (შენელების გარეშე)'}
                   </span>
-                  <span className="font-mono font-medium text-[#9a6b15] dark:text-[#e8c474] tabular-nums shrink-0">
+                  <span className="font-mono font-medium text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
                     {(settings.minGap ?? 0.08).toFixed(2)}{uiLang === 'en' ? 's' : uiLang === 'ru' ? 'с' : 'წმ'}
                   </span>
                 </div>
@@ -1226,6 +1386,28 @@ export function StepTtsMixCard({
                   onChange={(e) => handleManualChange({ minGap: Number(e.target.value) })}
                   className="studio-range w-full cursor-pointer"
                 />
+              </div>
+
+              <div className="w-full sm:w-auto min-w-0">
+                <label
+                  htmlFor="mastering-preset-select"
+                  className="mb-1.5 block text-xs text-slate-700 dark:text-slate-300"
+                >
+                  {t.mixer.masteringLabel}
+                </label>
+                <select
+                  id="mastering-preset-select"
+                  value={settings.masteringPreset || 'broadcast_14'}
+                  onChange={(e) =>
+                    handleManualChange({ masteringPreset: e.target.value as MasteringPresetId })
+                  }
+                  className="studio-inset w-full sm:w-auto max-w-full rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-900 dark:text-slate-100 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none cursor-pointer"
+                >
+                  <option value="broadcast_14">{t.mixer.masterBroadcast14}</option>
+                  <option value="reels_punch">{t.mixer.masterReelsPunch}</option>
+                  <option value="podcast_warm">{t.mixer.masterPodcastWarm}</option>
+                  <option value="raw_none">{t.mixer.masterRawNone}</option>
+                </select>
               </div>
 
               <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-5">
@@ -1276,7 +1458,7 @@ export function StepTtsMixCard({
                           })
                         }
                         aria-label="AI auto-fit measurement mode"
-                        className="studio-inset min-w-0 max-w-full rounded-lg px-2 py-1 text-[11px] font-medium text-[#7c5310] dark:text-[#f4d794] focus:border-[#d4a853]/60 focus:outline-none cursor-pointer"
+                        className="studio-inset min-w-0 max-w-full rounded-lg px-2 py-1 text-[11px] font-medium text-slate-900 dark:text-slate-100 focus:border-[#b8862d]/40 dark:border-[#d4a853]/35 focus:outline-none cursor-pointer"
                       >
                         <option value="edge_tts">
                           {uiLang === 'en' ? 'Edge TTS (Free)' : uiLang === 'ru' ? 'Edge TTS (0 ₾)' : 'Edge TTS (0 ₾)'}

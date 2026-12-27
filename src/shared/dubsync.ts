@@ -195,6 +195,10 @@ export function getTargetLanguageSpec(code?: string): TargetLanguageSpec {
   return TARGET_LANGUAGES.find((l) => l.code === code) || TARGET_LANGUAGES[0];
 }
 
+export function isGttsSupported(code?: string): boolean {
+  return (code || 'ka') !== 'ka';
+}
+
 export function getAllowedEdgeVoices(): Set<string> {
   const set = new Set<string>();
   for (const lang of TARGET_LANGUAGES) {
@@ -532,6 +536,8 @@ export interface SpeakerChannel {
   muted?: boolean;
   solo?: boolean;
   elevenLabs?: ElevenLabsChannelSettings;
+  customVoiceId?: string;
+  customVoiceProfile?: VoiceAcousticProfile;
 }
 
 export const DEFAULT_SPEAKER_CHANNELS: SpeakerChannel[] = [
@@ -625,6 +631,8 @@ export interface Segment {
   channelId?: string;
   speaker?: string;
   voiceProfile?: VoiceProfileId;
+  emotion?: SegmentEmotion;
+  pauseAfterMs?: number;
 }
 
 export interface PlacedSegment {
@@ -664,6 +672,7 @@ export type StorageMode = 'cloud' | 'local' | 'session';
 export type WorkspaceView =
   | 'studio'
   | 'audio_studio'
+  | 'voices'
   | 'projects'
   | 'channels'
   | 'billing'
@@ -827,6 +836,7 @@ export interface HealthResponse {
   geminiConfigured: boolean;
   replicateConfigured?: boolean;
   elevenLabsConfigured?: boolean;
+  lipSyncConfigured?: boolean;
   freeTtsEngines: ('edge' | 'gtts')[];
 }
 
@@ -849,14 +859,32 @@ export interface JobStatusResponse {
   hasMp4: boolean;
   hasMp3: boolean;
   hasWav: boolean;
+  hasMixMp3?: boolean;
+  hasMixWav?: boolean;
+  hasOriginalAudio?: boolean;
   hasBgMp3: boolean;
   hasSrt: boolean;
   hasVtt?: boolean;
+  hasAss?: boolean;
   hasJson: boolean;
   videoTranscoded?: boolean;
   sourceVideoCodec?: string;
   sourcePixFmt?: string;
+  masteringPreset?: MasteringPresetId;
+  ttsCacheHits?: number;
+  ttsCacheTotal?: number;
   renderCompletedAt?: number;
+}
+
+export type MasteringPresetId = 'broadcast_14' | 'reels_punch' | 'podcast_warm' | 'raw_none';
+export type SubtitleBurnSize = 'small' | 'medium' | 'large';
+export type SubtitleBurnPosition = 'bottom' | 'middle' | 'top';
+export type SubtitleBurnStyle = 'outline' | 'box';
+
+export interface SubtitleStyleOptions {
+  size: SubtitleBurnSize;
+  position: SubtitleBurnPosition;
+  style: SubtitleBurnStyle;
 }
 
 export type DurationFitMeasureMode = 'edge_tts' | 'fast_chars' | 'active_tts';
@@ -921,6 +949,8 @@ export interface FitSegmentsResponse {
   measuredCount: number;
 }
 
+export type AudioFlowMode = 'cap_pauses' | 'continuous' | 'original';
+
 export interface RenderRequest {
   jobId: string;
   segments: Segment[];
@@ -939,16 +969,27 @@ export interface RenderRequest {
   aiFitDuration?: boolean; // optional AI isochronous duration-fitting before synthesis
   aiFitMeasureMode?: DurationFitMeasureMode;
   embedSubtitles: boolean;
+  audioOnly?: boolean;
+  audioFlowMode?: AudioFlowMode;
+  maxPauseSec?: number;
+  trimInternalPauses?: boolean;
+  masteringPreset?: MasteringPresetId;
   targetLang?: TargetLanguageCode;
+  glossaryRules?: GlossaryRule[];
 }
+
+export type AudioInputFormat = 'auto' | 'plain_text' | 'json';
 
 export interface AudioFromJsonRequest {
   segments?: Segment[];
   segmentsJson?: string;
+  inputFormat?: AudioInputFormat;
+  rawText?: string;
   timingMode: AudioTimingMode;
-  pauseBetweenMs: number; // 150 to 2000 (for sequential mode)
+  pauseBetweenMs: number; // 150 to 2500 (for sequential mode)
   maxAtempo: number; // 1.00 to 1.60 (for timecoded mode)
   minGap?: number; // default 0.08s
+  trimInternalPauses?: boolean;
   speakerChannels?: SpeakerChannel[];
   elevenLabs?: ElevenLabsChannelSettings;
   ttsEngine: TtsEngine;
@@ -957,6 +998,10 @@ export interface AudioFromJsonRequest {
   pitch: number;
   title?: string;
   targetLang?: TargetLanguageCode;
+  bgAudioUploadId?: string;
+  musicVolume?: number;
+  masteringPreset?: MasteringPresetId;
+  glossaryRules?: GlossaryRule[];
 }
 
 export interface ParseSegmentsOptions {
@@ -1855,6 +1900,96 @@ export function segmentsToVtt(
   return `WEBVTT\n\n${body}`;
 }
 
+export function formatAssTimestamp(sec: number): string {
+  const safe = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  const totalCs = Math.round(safe * 100);
+  const cs = totalCs % 100;
+  const totalSec = Math.floor(totalCs / 100);
+  const s = totalSec % 60;
+  const totalMin = Math.floor(totalSec / 60);
+  const m = totalMin % 60;
+  const h = Math.floor(totalMin / 60);
+  return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+function escapeAssText(raw: string): string {
+  return String(raw || '')
+    .replace(/\r?\n/g, '\\N')
+    .replace(/\{/g, '\\{')
+    .replace(/\}/g, '\\}')
+    .trim();
+}
+
+export function segmentsToAss(
+  segments: Array<{ id?: number; start: number; end: number; text: string }>,
+  opts?: {
+    playResX?: number;
+    playResY?: number;
+    fontName?: string;
+    style?: Partial<SubtitleStyleOptions>;
+  },
+): string {
+  const resX = Math.max(320, Math.round(opts?.playResX || 1280));
+  const resY = Math.max(240, Math.round(opts?.playResY || 720));
+  const isVertical = resY > resX;
+  const fontName = (opts?.fontName || 'Noto Sans Georgian').replace(/,/g, ' ');
+  const sizeOpt: SubtitleBurnSize = opts?.style?.size || 'medium';
+  const posOpt: SubtitleBurnPosition = opts?.style?.position || 'bottom';
+  const styleOpt: SubtitleBurnStyle = opts?.style?.style || 'outline';
+
+  const baseScale = isVertical ? resX / 1080 : resY / 720;
+  const rawFontSize =
+    sizeOpt === 'small'
+      ? isVertical
+        ? 44
+        : 32
+      : sizeOpt === 'large'
+        ? isVertical
+          ? 64
+          : 48
+        : isVertical
+          ? 54
+          : 40;
+  const fontSize = Math.max(18, Math.round(rawFontSize * baseScale));
+  const outlineWidth = styleOpt === 'box' ? Math.max(6, Math.round(10 * baseScale)) : Math.max(2, Math.round(3.2 * baseScale));
+  const shadow = styleOpt === 'box' ? 0 : Math.max(1, Math.round(2 * baseScale));
+  const borderStyle = styleOpt === 'box' ? 3 : 1;
+  // BackColour is &HAABBGGRR (alpha 0x55 ~= 67% opaque dark backdrop for box mode)
+  const backColour = styleOpt === 'box' ? '&H55050810' : '&H80000000';
+  const alignment = posOpt === 'top' ? 8 : posOpt === 'middle' ? 5 : 2;
+  const marginV =
+    posOpt === 'middle'
+      ? 0
+      : Math.round(resY * (isVertical ? 0.12 : 0.065));
+  const marginLR = Math.round(resX * (isVertical ? 0.06 : 0.05));
+
+  const header = [
+    '[Script Info]',
+    'ScriptType: v4.00+',
+    `PlayResX: ${resX}`,
+    `PlayResY: ${resY}`,
+    'WrapStyle: 0',
+    'ScaledBorderAndShadow: yes',
+    '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    `Style: Default,${fontName},${fontSize},&H00FFFFFF,&H0000FFFF,&H00000000,${backColour},1,0,0,0,100,100,0,0,${borderStyle},${outlineWidth},${shadow},${alignment},${marginLR},${marginLR},${marginV},1`,
+    '',
+    '[Events]',
+    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+  ];
+
+  const events = segments
+    .filter((s) => String(s.text || '').trim().length > 0)
+    .map((s) => {
+      const start = formatAssTimestamp(s.start);
+      const end = formatAssTimestamp(Math.max(s.start + 0.1, s.end));
+      return `Dialogue: 0,${start},${end},Default,,0,0,0,,${escapeAssText(s.text)}`;
+    });
+
+  return `${header.join('\n')}\n${events.join('\n')}\n`;
+}
+
 export function isRtlText(text: string): boolean {
   return /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F]/.test(text);
 }
@@ -1940,4 +2075,967 @@ export const SAMPLE_DIALOGUE_AUDIO_JSON = JSON.stringify(
   null,
   2,
 );
+
+export const SAMPLE_PLAIN_TEXT_SCRIPT = `ნინო: დილა მშვიდობისა! დღეს გვაქვს ძალიან საინტერესო ეპიზოდი ხმოვანი სტუდიიდან.
+
+გიორგი: გამარჯობა ნინო და მოგესალმებით მსმენელებო! როგორ შეგვიძლია ჩვეულებრივი ტექსტი წამებში აუდიოდ გადავაქციოთ?
+
+ნინო: ძალიან მარტივად — უბრალოდ ჩასვით აბზაცები ან დიალოგი „სახელი: ტექსტი“ ფორმატით, აირჩიეთ სასურველი ხმები და დაამატეთ ფონური მუსიკა.
+
+მთხრობელი: და რაც მთავარია, სისტემა ავტომატურად მოამზადებს სუფთა MP3 და WAV ფაილებს.`;
+
+function guessProfileFromSpeakerName(name: string, index: number): VoiceProfileId {
+  const n = name.toLowerCase();
+  if (/ბავშვ|პატარა|შვილ|child|kid|boy|ребен|мальч|девоч/.test(n)) return 'child';
+  if (/ბებია|მოხუცი ქალი|grandma|old.?woman|бабуш/.test(n)) return 'old_woman';
+  if (/ბაბუა|მოხუცი|grandpa|old.?man|дедуш/.test(n)) return 'old_man';
+  if (/მთხრობელ|დიქტორ|ავტორ|narrat|host|author|ведущ|диктор/.test(n)) return 'narrator';
+  if (/გოგო|ნინო|ანა|მარიამ|თამარ|ეკა|ქალი|დედა|და|ელენე|სალომე|woman|female|girl|anna|maria|nino|eka|жен|мама|сестр|анна/.test(n)) {
+    return /გოგო|girl|девуш/.test(n) ? 'young_woman' : 'woman';
+  }
+  if (/ბიჭი|გიორგი|დათო|ლუკა|ნიკა|სანდრო|კაცი|მამა|ძმა|man|male|giorgi|dato|муж|папа|брат/.test(n)) {
+    return /ბიჭი|boy|парен/.test(n) ? 'young_man' : 'man';
+  }
+  const cycle: VoiceProfileId[] = ['man', 'woman', 'narrator', 'young_man', 'young_woman', 'old_man'];
+  return cycle[index % cycle.length];
+}
+
+function matchSpeakerPrefix(line: string): { speaker: string; body: string } | null {
+  // Match "Speaker Name: text" (supports Georgian, Cyrillic, Latin) while avoiding URLs and timestamps like 12:30
+  const m = line.match(/^([^:\n]{1,28}?)\s*:\s+(.+)$/);
+  if (!m) return null;
+  const candidate = m[1].trim();
+  const body = m[2].trim();
+  if (!candidate || !body) return null;
+  if (/^(https?|ftp|mailto|file)$/i.test(candidate)) return null;
+  if (/^\d{1,2}(\s*[:.]\s*\d{1,2})*$/.test(candidate)) return null;
+  // Require at least one letter (Georgian, Cyrillic, or Latin) and at most 4 words
+  if (!/[A-Za-z\u10A0-\u10FF\u0400-\u04FF]/.test(candidate)) return null;
+  if (candidate.split(/\s+/).length > 4) return null;
+  return { speaker: candidate, body };
+}
+
+export function parsePlainTextToSegments(
+  raw: string,
+  opts?: { defaultPauseSec?: number; targetLang?: TargetLanguageCode },
+): ParseSegmentsResult & { detectedFormat: 'plain_text' } {
+  const cleaned = String(raw || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const lines = cleaned.split('\n');
+  const pauseSec = Math.max(0.1, Number(opts?.defaultPauseSec ?? 0.4));
+  const lang: TargetLanguageCode = opts?.targetLang || 'ka';
+
+  const entries: Array<{ speaker?: string; text: string }> = [];
+  let buffer: string[] = [];
+
+  const flushBuffer = () => {
+    const joined = buffer.join(' ').replace(/\s+/g, ' ').trim();
+    if (joined) entries.push({ text: joined });
+    buffer = [];
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushBuffer();
+      continue;
+    }
+    const prefixed = matchSpeakerPrefix(line);
+    if (prefixed) {
+      flushBuffer();
+      entries.push({ speaker: prefixed.speaker, text: prefixed.body });
+    } else {
+      buffer.push(line);
+    }
+  }
+  flushBuffer();
+
+  if (entries.length === 0) {
+    return {
+      ok: false,
+      detectedFormat: 'plain_text',
+      segments: [],
+      hasTimestamps: false,
+      suggestedChannels: [],
+      digitSegmentIds: [],
+      totalSpan: 0,
+      summary: '',
+      error: 'ჩასვით ტექსტი ან ატვირთეთ .txt ფაილი.',
+      warnings: [],
+    };
+  }
+
+  const speakerChannelMap = new Map<string, SpeakerChannel>();
+  const suggestedChannels: SpeakerChannel[] = [];
+  const palette = ['#d4a853', '#34d399', '#60a5fa', '#f472b6', '#a78bfa', '#fb923c'];
+
+  const hasAnySpeakerTag = entries.some((e) => Boolean(e.speaker));
+  let lastSpeakerKey = '';
+
+  const getOrCreateChannel = (speakerName: string): SpeakerChannel => {
+    const key = speakerName.toLowerCase();
+    const existing = speakerChannelMap.get(key);
+    if (existing) return existing;
+
+    if (suggestedChannels.length >= MAX_SPEAKER_CHANNELS) {
+      return suggestedChannels[suggestedChannels.length - 1];
+    }
+
+    const idx = suggestedChannels.length;
+    const profile = guessProfileFromSpeakerName(speakerName, idx);
+    const ch: SpeakerChannel = {
+      id: `ch${idx + 1}`,
+      name: speakerName,
+      color: palette[idx % palette.length],
+      voiceProfile: profile,
+      ttsEngine: 'edge',
+      voice: getVoiceForProfileAndLanguage(profile, lang),
+      rate: 0,
+      pitch: 0,
+      volume: 1.0,
+      muted: false,
+      solo: false,
+    };
+    speakerChannelMap.set(key, ch);
+    suggestedChannels.push(ch);
+    return ch;
+  };
+
+  let cursor = 0;
+  const digitSegmentIds: number[] = [];
+  const segments: Segment[] = entries.map((entry, idx) => {
+    let channelId = 'ch1';
+    let speakerLabel: string | undefined = entry.speaker;
+    let voiceProfile: VoiceProfileId | undefined;
+
+    if (hasAnySpeakerTag) {
+      if (entry.speaker) {
+        const ch = getOrCreateChannel(entry.speaker);
+        channelId = ch.id;
+        voiceProfile = ch.voiceProfile;
+        lastSpeakerKey = entry.speaker;
+      } else if (lastSpeakerKey) {
+        const ch = getOrCreateChannel(lastSpeakerKey);
+        channelId = ch.id;
+        speakerLabel = ch.name;
+        voiceProfile = ch.voiceProfile;
+      } else {
+        const ch = getOrCreateChannel('მთხრობელი');
+        channelId = ch.id;
+        speakerLabel = ch.name;
+        voiceProfile = ch.voiceProfile;
+      }
+    }
+
+    const estDur = Math.max(1.2, Number((entry.text.length / 13.5).toFixed(2)));
+    const start = Number(cursor.toFixed(2));
+    const end = Number((start + estDur).toFixed(2));
+    cursor = end + pauseSec;
+
+    if (/\d/.test(entry.text)) {
+      digitSegmentIds.push(idx + 1);
+    }
+
+    return {
+      id: idx + 1,
+      start,
+      end,
+      original: '',
+      text: entry.text,
+      tts_text: entry.text,
+      channelId,
+      speaker: speakerLabel,
+      voiceProfile,
+    };
+  });
+
+  if (suggestedChannels.length === 0) {
+    const ch: SpeakerChannel = {
+      ...DEFAULT_SPEAKER_CHANNELS[0],
+      id: 'ch1',
+      ttsEngine: 'edge',
+      voice: getVoiceForProfileAndLanguage('man', lang),
+    };
+    suggestedChannels.push(ch);
+  }
+
+  const totalSpan = segments.length > 0 ? segments[segments.length - 1].end : 0;
+  const speakerSummary =
+    hasAnySpeakerTag && suggestedChannels.length > 0
+      ? ` · ${suggestedChannels.length} დიქტორი (${suggestedChannels.map((c) => c.name).join(', ')})`
+      : '';
+
+  return {
+    ok: true,
+    detectedFormat: 'plain_text',
+    segments,
+    hasTimestamps: false,
+    suggestedChannels,
+    digitSegmentIds,
+    totalSpan,
+    summary: `ტექსტი ამოცნობილია: ${segments.length} ფრაზა${speakerSummary}`,
+    warnings: [],
+  };
+}
+
+export function parseSmartAudioInput(
+  raw: string,
+  mode: AudioInputFormat,
+  opts?: ParseSegmentsOptions & { targetLang?: TargetLanguageCode },
+): ParseSegmentsResult & { detectedFormat: 'plain_text' | 'json' } {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      detectedFormat: mode === 'json' ? 'json' : 'plain_text',
+      segments: [],
+      hasTimestamps: false,
+      suggestedChannels: [],
+      digitSegmentIds: [],
+      totalSpan: 0,
+      summary: '',
+      error: '',
+      warnings: [],
+    };
+  }
+
+  if (mode === 'plain_text') {
+    return parsePlainTextToSegments(raw, opts);
+  }
+
+  const looksLikeJson = trimmed.startsWith('{') || trimmed.startsWith('[') || trimmed.startsWith('```');
+  if (mode === 'json' || looksLikeJson) {
+    const jsonRes = parseFlexibleSegmentsJson(raw, {
+      allowTimeless: opts?.allowTimeless ?? true,
+      defaultPauseSec: opts?.defaultPauseSec ?? 0.4,
+    });
+    if (jsonRes.ok || mode === 'json') {
+      return { ...jsonRes, detectedFormat: 'json' };
+    }
+  }
+
+  return parsePlainTextToSegments(raw, opts);
+}
+
+// ============================================================================
+// Pronunciation Dictionary / Glossary, Chapters & Timeline Markers
+// ============================================================================
+
+export interface GlossaryRule {
+  id: string;
+  term: string;
+  replacement: string;
+  enabled: boolean;
+  caseSensitive?: boolean;
+  wholeWord?: boolean;
+  note?: string;
+}
+
+export interface GlossaryApplyResult {
+  text: string;
+  matchedCount: number;
+  appliedTerms: string[];
+}
+
+export interface AudioChapter {
+  id: string;
+  title: string;
+  script: string;
+  channelId?: string;
+  ttsEngine?: TtsEngine;
+  voice?: string;
+  rate?: number;
+  pitch?: number;
+  elevenLabs?: ElevenLabsChannelSettings;
+  status: 'idle' | 'generating' | 'ready' | 'error';
+  jobId?: string;
+  durationSec?: number;
+  error?: string;
+}
+
+export interface TimelineMarker {
+  id: string;
+  timeSec: number;
+  label: string;
+  kind: 'sfx' | 'recording' | 'note';
+}
+
+export function sanitizeGlossaryRules(raw: unknown): GlossaryRule[] {
+  if (!Array.isArray(raw)) return [];
+  const out: GlossaryRule[] = [];
+  for (let i = 0; i < raw.length && out.length < 200; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<GlossaryRule>;
+    const term = String(rec.term ?? '').trim().slice(0, 120);
+    const replacement = String(rec.replacement ?? '').trim().slice(0, 240);
+    if (!term) continue;
+    out.push({
+      id: typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim().slice(0, 64) : `rule_${i + 1}`,
+      term,
+      replacement,
+      enabled: rec.enabled !== false,
+      caseSensitive: Boolean(rec.caseSensitive),
+      wholeWord: rec.wholeWord !== false,
+      ...(typeof rec.note === 'string' && rec.note.trim() ? { note: rec.note.trim().slice(0, 120) } : {}),
+    });
+  }
+  return out;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const UNICODE_WORD_CHAR = '[\\p{L}\\p{N}_]';
+
+/**
+ * Applies pronunciation glossary rules strictly to spoken TTS text (never mutating display subtitles).
+ * Uses Unicode letter/number boundaries so Georgian, Cyrillic, Latin, and numeric acronyms work cleanly.
+ */
+export function applyGlossaryToText(
+  rawText: string,
+  rules?: GlossaryRule[],
+): GlossaryApplyResult {
+  const input = String(rawText ?? '');
+  if (!input || !Array.isArray(rules) || rules.length === 0) {
+    return { text: input, matchedCount: 0, appliedTerms: [] };
+  }
+
+  // Sort longer terms first so "AI Studio" beats "AI"
+  const active = rules
+    .filter((r) => r && r.enabled && typeof r.term === 'string' && r.term.trim().length > 0)
+    .sort((a, b) => b.term.trim().length - a.term.trim().length);
+
+  if (active.length === 0) {
+    return { text: input, matchedCount: 0, appliedTerms: [] };
+  }
+
+  let output = input;
+  let matchedCount = 0;
+  const appliedTerms: string[] = [];
+
+  for (const rule of active) {
+    const term = rule.term.trim();
+    const escaped = escapeRegExp(term);
+    const flags = rule.caseSensitive ? 'gu' : 'giu';
+    const wholeWord = rule.wholeWord !== false;
+
+    const pattern = wholeWord
+      ? `(?<!${UNICODE_WORD_CHAR})${escaped}(?!${UNICODE_WORD_CHAR})`
+      : escaped;
+
+    let rx: RegExp;
+    try {
+      rx = new RegExp(pattern, flags);
+    } catch {
+      continue;
+    }
+
+    let localHits = 0;
+    output = output.replace(rx, () => {
+      localHits++;
+      return rule.replacement;
+    });
+
+    if (localHits > 0) {
+      matchedCount += localHits;
+      appliedTerms.push(term);
+    }
+  }
+
+  return { text: output, matchedCount, appliedTerms };
+}
+
+// =============================================================================
+// Custom Voice Cloning, Acoustic Analysis & „ჩემი ხმები“ Library Types
+// =============================================================================
+
+export type CustomVoiceEngine = 'elevenlabs' | 'replicate_xtts' | 'local_profile';
+
+/**
+ * Official 17 languages supported by Replicate lucataco/xtts-v2.
+ * Note: Georgian ('ka') is NOT natively supported by XTTS-v2.
+ */
+export const XTTS_SUPPORTED_LANGUAGES: ReadonlyArray<string> = [
+  'en',
+  'es',
+  'fr',
+  'de',
+  'it',
+  'pt',
+  'pl',
+  'tr',
+  'ru',
+  'nl',
+  'cs',
+  'ar',
+  'zh-cn',
+  'ja',
+  'hu',
+  'ko',
+  'hi',
+];
+
+export function isXttsLanguageSupported(code?: string): boolean {
+  const normalized = String(code || '').trim().toLowerCase();
+  return XTTS_SUPPORTED_LANGUAGES.includes(normalized);
+}
+
+export interface VoiceAcousticProfile {
+  estimatedPitchHz: number;
+  brightness: 'warm' | 'balanced' | 'bright';
+  suggestedBaseVoice: 'ka-GE-GiorgiNeural' | 'ka-GE-EkaNeural';
+  formantShift: number;
+  pitchOffsetHz: number;
+  rateOffsetPct: number;
+  eqFilter: string;
+}
+
+export interface VoiceSampleQualityReport {
+  durationSec: number;
+  sampleRateHz: number;
+  channels: number;
+  meanVolumeDb: number;
+  maxVolumeDb: number;
+  isClipping: boolean;
+  qualityGrade: 'excellent' | 'good' | 'fair' | 'poor';
+  warnings: string[];
+  recommendations: string[];
+  denoisedAvailable: boolean;
+  acousticProfile: VoiceAcousticProfile;
+}
+
+export interface CustomVoiceRecord {
+  id: string;
+  name: string;
+  description: string;
+  engine: CustomVoiceEngine;
+  externalVoiceId?: string;
+  supportedLangs: string[];
+  baseVoice: string;
+  genderHint: 'male' | 'female';
+  acousticProfile: VoiceAcousticProfile;
+  qualitySummary?: {
+    durationSec: number;
+    meanVolumeDb: number;
+    qualityGrade: 'excellent' | 'good' | 'fair' | 'poor';
+    denoisedUsed: boolean;
+  };
+  hasOriginalSample: boolean;
+  hasCleanSample: boolean;
+  consentConfirmed: boolean;
+  consentConfirmedAtMs: number;
+  consentStatement: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface GeorgianReadingScript {
+  id: string;
+  title: string;
+  mood: string;
+  estSec: number;
+  text: string;
+}
+
+export const GEORGIAN_READING_SCRIPTS: GeorgianReadingScript[] = [
+  {
+    id: 'neutral',
+    title: 'ნეიტრალური დიქტორი',
+    mood: 'სტუდიური · სუფთა დიქცია',
+    estSec: 25,
+    text: 'გამარჯობა! დღეს ჩვენ ვიწერთ ჩემი ხმის სუფთა ნიმუშს ქართულ ენაზე. მნიშვნელოვანია, რომ ვისაუბრო მშვიდად, ბუნებრივად და მკაფიოდ. წვიმიანი დილის შემდეგ მზემ თბილისის სახურავები გაათბო, ქუჩებში კი ჩუმი, სასიამოვნო ატმოსფერო ჩამოწვა. ციფრები, კითხვები და პაუზები მეხმარება სრული დიაპაზონის დაფარვაში — ერთი, ორი, სამი, ნეტავ როგორი შედეგი გამოვა?',
+  },
+  {
+    id: 'storytelling',
+    title: 'თხრობითი / აუდიოწიგნი',
+    mood: 'თბილი · ღრმა პაუზები',
+    estSec: 30,
+    text: 'ძველ სოფელში, სადაც მთის წყარო გაუჩერებლად ჩუხჩუხებდა, ცხოვრობდა ერთი მოხუცი მეთუნე. ყოველ საღამოს იგი ჩუმად უყურებდა ვარსკვლავებიან ცას და ფიქრობდა იმაზე, თუ რამდენი ისტორია ინახება თითოეულ თიხის ჭურჭელში. „მოთმინება ყველაზე დიდი ოსტატობაა,“ — ამბობდა იგი ღიმილით და ფრთხილად ასწორებდა ახალი დოქის ნაპირს.',
+  },
+  {
+    id: 'energetic',
+    title: 'ენერგიული / პრეზენტაცია',
+    mood: 'დინამიკური · სოციალური მედია',
+    estSec: 22,
+    text: 'წარმოიდგინე, რომ შენი ვიდეოები და პოდკასტები ერთი ღილაკით იძენს სტუდიურ ჟღერადობას! სწრაფი რიტმი, მკაფიო აქცენტები და ცოცხალი ემოცია — სწორედ ეს იჭერს მაყურებლის ყურადღებას პირველივე წამიდან. მზად ხარ შეამოწმო საკუთარი ხმა? მაშ, დავიწყოთ ახლავე!',
+  },
+];
+
+export const VOICE_CLONE_CONSENT_STATEMENT =
+  'ვადასტურებ, რომ ატვირთული ან ჩაწერილი ხმის ნიმუში მე მეკუთვნის ან მაქვს ხმის მფლობელის მკაფიო, კანონიერი ნებართვა მის გამოყენებაზე.';
+
+/**
+ * Safely rebuilds an FFmpeg EQ filter chain strictly from bounded numeric parameters
+ * so untrusted client payloads can never inject arbitrary FFmpeg filter graphs.
+ */
+export function buildSafeAcousticEqFilter(
+  brightness: 'warm' | 'balanced' | 'bright',
+  highpassHz = 75,
+): string {
+  const safeHp = Math.max(55, Math.min(180, Math.round(Number(highpassHz) || 75)));
+  if (brightness === 'warm') {
+    return `highpass=f=${safeHp},equalizer=f=190:t=q:w=1.2:g=2.4,equalizer=f=3400:t=q:w=1.3:g=-1.6`;
+  }
+  if (brightness === 'bright') {
+    return `highpass=f=${safeHp},equalizer=f=220:t=q:w=1.2:g=-1.5,equalizer=f=3600:t=q:w=1.3:g=2.4`;
+  }
+  return `highpass=f=${safeHp},equalizer=f=240:t=q:w=1.2:g=0.8,equalizer=f=3200:t=q:w=1.3:g=0.8`;
+}
+
+export function sanitizeCustomVoiceProfile(raw: unknown): VoiceAcousticProfile | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Partial<VoiceAcousticProfile>;
+  const clampNum = (v: unknown, min: number, max: number, fallback: number) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, n));
+  };
+  const brightness: 'warm' | 'balanced' | 'bright' =
+    r.brightness === 'warm' || r.brightness === 'bright' ? r.brightness : 'balanced';
+  const suggestedBaseVoice: 'ka-GE-GiorgiNeural' | 'ka-GE-EkaNeural' =
+    r.suggestedBaseVoice === 'ka-GE-EkaNeural' ? 'ka-GE-EkaNeural' : 'ka-GE-GiorgiNeural';
+  const estimatedPitchHz = Math.round(clampNum(r.estimatedPitchHz, 65, 360, 145));
+  const formantShift = Number(clampNum(r.formantShift, 0.84, 1.22, 1.0).toFixed(3));
+  const pitchOffsetHz = Math.round(clampNum(r.pitchOffsetHz, -16, 16, 0));
+  const rateOffsetPct = Math.round(clampNum(r.rateOffsetPct, -15, 15, 0));
+  const highpassHz = suggestedBaseVoice === 'ka-GE-EkaNeural' ? 95 : 70;
+  return {
+    estimatedPitchHz,
+    brightness,
+    suggestedBaseVoice,
+    formantShift,
+    pitchOffsetHz,
+    rateOffsetPct,
+    eqFilter: buildSafeAcousticEqFilter(brightness, highpassHz),
+  };
+}
+
+// =============================================================================
+// Growth Suite: Emotions, Director Presets, Community Voices, Music, Shorts,
+// Podcast, YouTube Pack, Review & Before/After Sharing, Batch & Lip-Sync
+// =============================================================================
+
+export type SegmentEmotion =
+  | 'neutral'
+  | 'cheerful'
+  | 'calm'
+  | 'dramatic'
+  | 'whisper'
+  | 'news'
+  | 'sad';
+
+export interface EmotionSpec {
+  id: SegmentEmotion;
+  labelKa: string;
+  shortKa: string;
+  rateDelta: number; // added to channel rate (%)
+  pitchDelta: number; // added to channel pitch (Hz)
+  volumeMul: number; // multiplier applied after synthesis
+  eqHint: 'neutral' | 'bright' | 'warm' | 'dramatic' | 'whisper' | 'crisp';
+  descriptionKa: string;
+}
+
+export const EMOTION_SPECS: EmotionSpec[] = [
+  {
+    id: 'neutral',
+    labelKa: 'ნეიტრალური',
+    shortKa: 'ნეიტრ.',
+    rateDelta: 0,
+    pitchDelta: 0,
+    volumeMul: 1.0,
+    eqHint: 'neutral',
+    descriptionKa: 'ბუნებრივი სტუდიური ტონი',
+  },
+  {
+    id: 'cheerful',
+    labelKa: 'მხიარული',
+    shortKa: 'მხიარ.',
+    rateDelta: 6,
+    pitchDelta: 6,
+    volumeMul: 1.05,
+    eqHint: 'bright',
+    descriptionKa: 'ენერგიული, ცოცხალი ინტონაცია',
+  },
+  {
+    id: 'calm',
+    labelKa: 'მშვიდი',
+    shortKa: 'მშვიდი',
+    rateDelta: -6,
+    pitchDelta: -2,
+    volumeMul: 0.96,
+    eqHint: 'warm',
+    descriptionKa: 'რბილი, დამამშვიდებელი რიტმი',
+  },
+  {
+    id: 'dramatic',
+    labelKa: 'დრამატული',
+    shortKa: 'დრამატ.',
+    rateDelta: -8,
+    pitchDelta: -6,
+    volumeMul: 1.08,
+    eqHint: 'dramatic',
+    descriptionKa: 'ღრმა ბასი და კინო-ინტონაცია',
+  },
+  {
+    id: 'whisper',
+    labelKa: 'ჩურჩული',
+    shortKa: 'ჩურჩ.',
+    rateDelta: -5,
+    pitchDelta: 2,
+    volumeMul: 0.72,
+    eqHint: 'whisper',
+    descriptionKa: 'რბილი, ჩუმი ჰაეროვანი ხმა',
+  },
+  {
+    id: 'news',
+    labelKa: 'ახალი ამბები',
+    shortKa: 'ნიუსი',
+    rateDelta: 3,
+    pitchDelta: 0,
+    volumeMul: 1.06,
+    eqHint: 'crisp',
+    descriptionKa: 'მკაფიო საინფორმაციო დიქცია',
+  },
+  {
+    id: 'sad',
+    labelKa: 'სევდიანი',
+    shortKa: 'სევდ.',
+    rateDelta: -10,
+    pitchDelta: -5,
+    volumeMul: 0.9,
+    eqHint: 'warm',
+    descriptionKa: 'ნელი, ემოციური ტემპი',
+  },
+];
+
+export function getEmotionSpec(id?: string): EmotionSpec {
+  return EMOTION_SPECS.find((e) => e.id === id) || EMOTION_SPECS[0];
+}
+
+export function buildSafeEmotionAudioFilter(emotion?: SegmentEmotion): string {
+  const spec = getEmotionSpec(emotion);
+  switch (spec.eqHint) {
+    case 'bright':
+      return 'equalizer=f=3600:t=q:w=1.3:g=2.4,volume=1.05';
+    case 'warm':
+      return 'equalizer=f=220:t=q:w=1.1:g=2.2,lowpass=f=6800,volume=0.95';
+    case 'dramatic':
+      return 'equalizer=f=120:t=q:w=1.0:g=3.6,equalizer=f=2600:t=q:w=1.2:g=1.8,acompressor=threshold=-18dB:ratio=3:attack=10:release=120,volume=1.08';
+    case 'whisper':
+      return 'highpass=f=260,lowpass=f=5200,equalizer=f=2800:t=q:w=1.0:g=2.5,volume=0.72';
+    case 'crisp':
+      return 'highpass=f=95,equalizer=f=3000:t=q:w=1.4:g=2.8,acompressor=threshold=-16dB:ratio=2.8:attack=6:release=80,volume=1.06';
+    default:
+      return '';
+  }
+}
+
+export type DirectorPresetId =
+  | 'news'
+  | 'documentary'
+  | 'commercial'
+  | 'fairytale'
+  | 'podcast'
+  | 'course';
+
+export interface DirectorPresetSpec {
+  id: DirectorPresetId;
+  titleKa: string;
+  subtitleKa: string;
+  descriptionKa: string;
+  voiceProfile: VoiceProfileId;
+  rate: number;
+  pitch: number;
+  emotion: SegmentEmotion;
+  masteringPreset: MasteringPresetId;
+  recommendedMusicId: StudioMusicTrackId;
+}
+
+export const DIRECTOR_PRESETS: DirectorPresetSpec[] = [
+  {
+    id: 'news',
+    titleKa: 'ახალი ამბები',
+    subtitleKa: 'მკაფიო დიქცია · Broadcast',
+    descriptionKa: 'სწრაფი, სანდო და მკვეთრი საინფორმაციო ჟღერადობა.',
+    voiceProfile: 'man',
+    rate: 3,
+    pitch: 0,
+    emotion: 'news',
+    masteringPreset: 'broadcast_14',
+    recommendedMusicId: 'news_bed',
+  },
+  {
+    id: 'documentary',
+    titleKa: 'დოკუმენტური',
+    subtitleKa: 'ღრმა კინო-ბასი · თხრობითი',
+    descriptionKa: 'ატმოსფერული და დინჯი ხმა ფილმებისა და ისტორიებისთვის.',
+    voiceProfile: 'narrator',
+    rate: -6,
+    pitch: -8,
+    emotion: 'dramatic',
+    masteringPreset: 'broadcast_14',
+    recommendedMusicId: 'cinematic_doc',
+  },
+  {
+    id: 'commercial',
+    titleKa: 'რეკლამა / Promo',
+    subtitleKa: 'ენერგიული · Reels/Shorts',
+    descriptionKa: 'დინამიკური და მიმზიდველი ხმა ბრენდისა და სოცმედიისთვის.',
+    voiceProfile: 'young_man',
+    rate: 8,
+    pitch: 4,
+    emotion: 'cheerful',
+    masteringPreset: 'reels_punch',
+    recommendedMusicId: 'lofi_pulse',
+  },
+  {
+    id: 'fairytale',
+    titleKa: 'ზღაპარი / აუდიოწიგნი',
+    subtitleKa: 'თბილი · რბილი ინტონაცია',
+    descriptionKa: 'მშვიდი, მყუდრო და გამოხატული თხრობა ბავშვებისა და წიგნებისთვის.',
+    voiceProfile: 'old_woman',
+    rate: -7,
+    pitch: -3,
+    emotion: 'calm',
+    masteringPreset: 'podcast_warm',
+    recommendedMusicId: 'warm_pad',
+  },
+  {
+    id: 'podcast',
+    titleKa: 'პოდკასტი',
+    subtitleKa: 'ცოცხალი · ბუნებრივი ტემპი',
+    descriptionKa: 'დაბალანსებული სასაუბრო ტემბრი ინტერვიუებისა და დიალოგებისთვის.',
+    voiceProfile: 'woman',
+    rate: 1,
+    pitch: 0,
+    emotion: 'neutral',
+    masteringPreset: 'podcast_warm',
+    recommendedMusicId: 'lofi_pulse',
+  },
+  {
+    id: 'course',
+    titleKa: 'სასწავლო კურსი',
+    subtitleKa: 'ნელი · ადვილად აღქმადი',
+    descriptionKa: 'გასაგები და სტაბილური გახმოვანება გაკვეთილებისა და ტუტორიალებისთვის.',
+    voiceProfile: 'woman',
+    rate: -3,
+    pitch: 1,
+    emotion: 'calm',
+    masteringPreset: 'broadcast_14',
+    recommendedMusicId: 'soft_piano_drone',
+  },
+];
+
+export interface CommunityVoicePreset {
+  id: string;
+  title: string;
+  author: string;
+  category: 'news' | 'story' | 'promo' | 'podcast' | 'education';
+  voiceProfile: VoiceProfileId;
+  baseVoice: 'ka-GE-GiorgiNeural' | 'ka-GE-EkaNeural';
+  rate: number;
+  pitch: number;
+  emotion: SegmentEmotion;
+  description: string;
+  isUserPublished?: boolean;
+  createdAtMs?: number;
+}
+
+export const STARTER_COMMUNITY_VOICES: CommunityVoicePreset[] = [
+  {
+    id: 'cv_tbilisi_anchor',
+    title: 'თბილისის წამყვანი',
+    author: 'DubSync Community',
+    category: 'news',
+    voiceProfile: 'man',
+    baseVoice: 'ka-GE-GiorgiNeural',
+    rate: 4,
+    pitch: -1,
+    emotion: 'news',
+    description: 'სწრაფი, სუფთა და საინფორმაციო გადაცემების სტილი.',
+  },
+  {
+    id: 'cv_silk_narrator',
+    title: 'კავკასიის მთხრობელი',
+    author: 'DubSync Community',
+    category: 'story',
+    voiceProfile: 'narrator',
+    baseVoice: 'ka-GE-GiorgiNeural',
+    rate: -7,
+    pitch: -10,
+    emotion: 'dramatic',
+    description: 'ღრმა, ბარიტონული ტემბრი დოკუმენტური პროექტებისთვის.',
+  },
+  {
+    id: 'cv_warm_host',
+    title: 'საღამოს პოდკასტი',
+    author: 'DubSync Community',
+    category: 'podcast',
+    voiceProfile: 'woman',
+    baseVoice: 'ka-GE-EkaNeural',
+    rate: -1,
+    pitch: -1,
+    emotion: 'calm',
+    description: 'რბილი და სასიამოვნო ქალის ხმა ხანგრძლივი მოსმენისთვის.',
+  },
+  {
+    id: 'cv_reels_energy',
+    title: 'Reels / Shorts ენერგია',
+    author: 'DubSync Community',
+    category: 'promo',
+    voiceProfile: 'young_man',
+    baseVoice: 'ka-GE-GiorgiNeural',
+    rate: 9,
+    pitch: 5,
+    emotion: 'cheerful',
+    description: 'დინამიკური რიტმი მოკლე ვირუსული ვიდეოებისთვის.',
+  },
+  {
+    id: 'cv_academy_guide',
+    title: 'ონლაინ აკადემია',
+    author: 'DubSync Community',
+    category: 'education',
+    voiceProfile: 'woman',
+    baseVoice: 'ka-GE-EkaNeural',
+    rate: -3,
+    pitch: 1,
+    emotion: 'neutral',
+    description: 'მშვიდი, სტრუქტურირებული დიქცია ლექციებისთვის.',
+  },
+  {
+    id: 'cv_story_grandpa',
+    title: 'ბაბუას ზღაპარი',
+    author: 'DubSync Community',
+    category: 'story',
+    voiceProfile: 'old_man',
+    baseVoice: 'ka-GE-GiorgiNeural',
+    rate: -9,
+    pitch: -8,
+    emotion: 'calm',
+    description: 'თბილი, დინჯი და ბრძნული თხრობა აუდიოზღაპრებისთვის.',
+  },
+];
+
+export type StudioMusicTrackId =
+  | 'warm_pad'
+  | 'cinematic_doc'
+  | 'lofi_pulse'
+  | 'news_bed'
+  | 'soft_piano_drone';
+
+export interface StudioMusicTrackSpec {
+  id: StudioMusicTrackId;
+  titleKa: string;
+  moodKa: string;
+  bpmHint: string;
+  descriptionKa: string;
+}
+
+export const STUDIO_MUSIC_TRACKS: StudioMusicTrackSpec[] = [
+  {
+    id: 'warm_pad',
+    titleKa: 'თბილი ატმოსფერო',
+    moodKa: 'ზღაპარი / აუდიოწიგნი',
+    bpmHint: 'Ambient',
+    descriptionKa: 'რბილი ჰარმონიული ფონი ხანგრძლივი თხრობისთვის.',
+  },
+  {
+    id: 'cinematic_doc',
+    titleKa: 'დოკუმენტური სიღრმე',
+    moodKa: 'კინო / ისტორია',
+    bpmHint: 'Deep Drone',
+    descriptionKa: 'დაბალი კინემატოგრაფიული ტონი დრამატული კადრებისთვის.',
+  },
+  {
+    id: 'lofi_pulse',
+    titleKa: 'თანამედროვე პულსი',
+    moodKa: 'პოდკასტი / Shorts',
+    bpmHint: '88 BPM',
+    descriptionKa: 'მსუბუქი რიტმული ფონი პოდკასტებისა და Reels-ისთვის.',
+  },
+  {
+    id: 'news_bed',
+    titleKa: 'ნიუს-სტუდია',
+    moodKa: 'ახალი ამბები / ბიზნესი',
+    bpmHint: '104 BPM',
+    descriptionKa: 'სუფთა, ტექნოლოგიური პულსაცია საინფორმაციო ვიდეოებისთვის.',
+  },
+  {
+    id: 'soft_piano_drone',
+    titleKa: 'მინიმალური აკორდი',
+    moodKa: 'კურსები / პრეზენტაცია',
+    bpmHint: 'Calm',
+    descriptionKa: 'წყნარი ფონი, რომელიც არასდროს ფარავს დიქტორის ხმას.',
+  },
+];
+
+export type ShortsStyleId = 'hormozi_gold' | 'clean_minimal' | 'cinema_box';
+
+export interface YouTubePackResult {
+  titles: string[];
+  description: string;
+  hashtags: string[];
+  pinnedComment: string;
+  chaptersText: string;
+}
+
+export interface PodcastDialogueLine {
+  id: number;
+  speaker: string;
+  channelId: 'ch1' | 'ch2';
+  emotion: SegmentEmotion;
+  pauseAfterMs: number;
+  text: string;
+  tts_text: string;
+}
+
+export interface ReviewComment {
+  id: string;
+  author: string;
+  timeSec: number;
+  text: string;
+  resolved: boolean;
+  createdAtMs: number;
+}
+
+export interface ReviewPackage {
+  token: string;
+  jobId: string;
+  title: string;
+  durationSec: number;
+  hasMp4: boolean;
+  hasMp3: boolean;
+  hasMixMp3: boolean;
+  hasOriginalAudio: boolean;
+  segments: Array<{ id: number; start: number; end: number; text: string }>;
+  comments: ReviewComment[];
+  createdAtMs: number;
+  mode: 'share' | 'review';
+}
+
+export interface BatchQueueItem {
+  id: string;
+  title: string;
+  rawText: string;
+  timingMode: AudioTimingMode;
+  status: 'queued' | 'running' | 'done' | 'error';
+  progress: number;
+  jobId?: string;
+  error?: string;
+  createdAtMs: number;
+}
+
+export type CreatorSuiteTab =
+  | 'shorts'
+  | 'podcast'
+  | 'normalizer'
+  | 'presets'
+  | 'music'
+  | 'batch'
+  | 'youtube_pack'
+  | 'share_review'
+  | 'lipsync';
+
+
 

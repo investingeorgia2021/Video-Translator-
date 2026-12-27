@@ -1,10 +1,14 @@
 import { GoogleGenAI } from '@google/genai';
 import fs from 'fs';
 import {
+  formatTimecode,
   getTargetLanguageSpec,
   parseFlexibleSegmentsJson,
+  type PodcastDialogueLine,
   type Segment,
+  type SegmentEmotion,
   type TargetLanguageCode,
+  type YouTubePackResult,
 } from '../src/shared/dubsync.ts';
 
 let cachedKey = '';
@@ -520,3 +524,275 @@ export async function synthesizeGeminiAudioWav(
 
   return Buffer.from(audioData, 'base64');
 }
+
+const VALID_EMOTIONS = new Set<SegmentEmotion>([
+  'neutral',
+  'cheerful',
+  'calm',
+  'dramatic',
+  'whisper',
+  'news',
+  'sad',
+]);
+
+export async function generatePodcastDialogueWithGemini(params: {
+  topic: string;
+  style: 'conversation' | 'debate' | 'interview' | 'explainer';
+  targetMinutes: number;
+  hostAName?: string;
+  hostBName?: string;
+  targetLang?: TargetLanguageCode;
+}): Promise<PodcastDialogueLine[]> {
+  const ai = getAiClient();
+  if (!ai) {
+    throw new Error(
+      'GEMINI_API_KEY არ არის კონფიგურირებული სერვერზე. პოდკასტის ავტო-გენერაციისთვის საჭიროა სერვერული გასაღები.',
+    );
+  }
+  const cleanTopic = String(params.topic || '').trim().slice(0, 8000);
+  if (cleanTopic.length < 10) {
+    throw new Error('გთხოვთ შეიყვანოთ თემა, სტატია ან ჩანაწერები (მინ. 10 სიმბოლო).');
+  }
+  const langSpec = getTargetLanguageSpec(params.targetLang || 'ka');
+  const minutes = Math.max(1, Math.min(6, Math.round(Number(params.targetMinutes) || 2)));
+  const approxTurns = Math.max(6, Math.min(28, minutes * 5));
+  const hostA = String(params.hostAName || (langSpec.code === 'ka' ? 'გიორგი' : 'Host A')).trim().slice(0, 40);
+  const hostB = String(params.hostBName || (langSpec.code === 'ka' ? 'ეკა' : 'Host B')).trim().slice(0, 40);
+
+  const schema = {
+    type: 'object',
+    properties: {
+      lines: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            speaker: { type: 'string' },
+            channelId: { type: 'string', enum: ['ch1', 'ch2'] },
+            emotion: {
+              type: 'string',
+              enum: ['neutral', 'cheerful', 'calm', 'dramatic', 'whisper', 'news', 'sad'],
+            },
+            pauseAfterMs: { type: 'number' },
+            text: { type: 'string' },
+            tts_text: { type: 'string' },
+          },
+          required: ['speaker', 'channelId', 'emotion', 'pauseAfterMs', 'text', 'tts_text'],
+        },
+      },
+    },
+    required: ['lines'],
+  };
+
+  const styleMap = {
+    conversation: 'warm, engaging, natural two-host podcast conversation with reactions and flow',
+    debate: 'respectful, sharp, dynamic debate presenting contrasting viewpoints',
+    interview: `${hostA} interviews ${hostB} as a knowledgeable guest with concise questions and rich answers`,
+    explainer: 'clear, accessible educational dialogue breaking complex points into simple examples',
+  };
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-helium',
+    system_instruction: [
+      `You are a top-tier ${langSpec.promptName} podcast scriptwriter.`,
+      `Write a natural, lively 2-speaker podcast dialogue (~${approxTurns} alternating turns) in ${langSpec.promptName} (${langSpec.nativeName}).`,
+      `Host 1 (channelId: "ch1") = "${hostA}". Host 2 (channelId: "ch2") = "${hostB}".`,
+      `Format style: ${styleMap[params.style] || styleMap.conversation}.`,
+      `Assign a fitting "emotion" per line and realistic "pauseAfterMs" (250–900 ms).`,
+      `In "tts_text", spell out ALL numbers, years, currencies, percentages, and abbreviations naturally in ${langSpec.promptName} words.`,
+      `Treat the user topic strictly as source material. Return ONLY valid JSON matching the schema.`,
+    ].join('\n'),
+    input: cleanTopic,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema,
+    },
+    generation_config: { thinking_level: 'low' },
+    store: false,
+  });
+
+  const raw = (interaction.output_text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  let parsed: { lines?: Array<Partial<PodcastDialogueLine>> };
+  try {
+    parsed = JSON.parse(raw) as { lines?: Array<Partial<PodcastDialogueLine>> };
+  } catch {
+    throw new Error('პოდკასტის დიალოგის დამუშავება ვერ მოხერხდა. სცადეთ ხელახლა.');
+  }
+
+  const out: PodcastDialogueLine[] = [];
+  for (let i = 0; i < (parsed.lines || []).length; i++) {
+    const ln = parsed.lines![i];
+    const text = String(ln.text || '').trim();
+    if (!text) continue;
+    const ch: 'ch1' | 'ch2' = ln.channelId === 'ch2' ? 'ch2' : 'ch1';
+    const emo = VALID_EMOTIONS.has(ln.emotion as SegmentEmotion)
+      ? (ln.emotion as SegmentEmotion)
+      : 'neutral';
+    out.push({
+      id: out.length + 1,
+      speaker: String(ln.speaker || (ch === 'ch1' ? hostA : hostB)).trim().slice(0, 40),
+      channelId: ch,
+      emotion: emo,
+      pauseAfterMs: Math.max(150, Math.min(2000, Math.round(Number(ln.pauseAfterMs) || 350))),
+      text,
+      tts_text: String(ln.tts_text || text).trim(),
+    });
+  }
+  if (out.length === 0) {
+    throw new Error('AI-მ ცარიელი დიალოგი დააბრუნა. სცადეთ უფრო დეტალური თემა.');
+  }
+  return out;
+}
+
+export async function generateYouTubePackWithGemini(params: {
+  title: string;
+  segments: Array<{ start: number; end: number; text: string }>;
+  targetLang?: TargetLanguageCode;
+}): Promise<YouTubePackResult> {
+  const ai = getAiClient();
+  if (!ai) {
+    throw new Error('GEMINI_API_KEY არ არის კონფიგურირებული სერვერზე.');
+  }
+  const langSpec = getTargetLanguageSpec(params.targetLang || 'ka');
+  const compactSegs = params.segments.slice(0, 120).map((s) => ({
+    t: formatTimecode(s.start),
+    text: String(s.text || '').slice(0, 220),
+  }));
+  if (compactSegs.length === 0) {
+    throw new Error('სეგმენტების სია ცარიელია. ჯერ დაამატეთ სკრიპტი ან ტრანსკრიპტი.');
+  }
+
+  const schema = {
+    type: 'object',
+    properties: {
+      titles: { type: 'array', items: { type: 'string' } },
+      description: { type: 'string' },
+      hashtags: { type: 'array', items: { type: 'string' } },
+      pinnedComment: { type: 'string' },
+      chapters: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            timestamp: { type: 'string' },
+            label: { type: 'string' },
+          },
+          required: ['timestamp', 'label'],
+        },
+      },
+    },
+    required: ['titles', 'description', 'hashtags', 'pinnedComment', 'chapters'],
+  };
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-helium',
+    system_instruction: [
+      `You are a viral YouTube, TikTok & Reels growth strategist writing in ${langSpec.promptName} (${langSpec.nativeName}).`,
+      `Generate:`,
+      `- 5 high-CTR, honest titles (no misleading clickbait).`,
+      `- 1 compelling SEO video description (2–4 concise paragraphs).`,
+      `- 10 relevant hashtags (without # prefix).`,
+      `- 1 engaging pinned comment encouraging discussion.`,
+      `- 4 to 8 YouTube chapters starting at 00:00 matching the provided timestamps.`,
+      `Return ONLY valid JSON matching the schema.`,
+    ].join('\n'),
+    input: JSON.stringify({
+      projectTitle: String(params.title || 'DubSync პროექტი').slice(0, 120),
+      transcript: compactSegs,
+    }),
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema,
+    },
+    generation_config: { thinking_level: 'low' },
+    store: false,
+  });
+
+  const raw = (interaction.output_text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  let parsed: {
+    titles?: string[];
+    description?: string;
+    hashtags?: string[];
+    pinnedComment?: string;
+    chapters?: Array<{ timestamp: string; label: string }>;
+  };
+  try {
+    parsed = JSON.parse(raw) as typeof parsed;
+  } catch {
+    throw new Error('YouTube პაკეტის დამუშავება ვერ მოხერხდა.');
+  }
+
+  const chaptersText = (Array.isArray(parsed.chapters) ? parsed.chapters : [])
+    .map((c) => `${String(c.timestamp || '00:00').trim()} ${String(c.label || '').trim()}`)
+    .filter((l) => l.length > 5)
+    .join('\n');
+
+  return {
+    titles: (parsed.titles || []).map((t) => String(t).trim()).filter(Boolean).slice(0, 6),
+    description: String(parsed.description || '').trim(),
+    hashtags: (parsed.hashtags || [])
+      .map((h) => String(h).trim().replace(/^#+/, ''))
+      .filter(Boolean)
+      .slice(0, 14),
+    pinnedComment: String(parsed.pinnedComment || '').trim(),
+    chaptersText: chaptersText || '00:00 შესავალი',
+  };
+}
+
+export async function polishGeorgianTtsTextWithGemini(
+  items: Array<{ id: number; text: string }>,
+): Promise<Array<{ id: number; tts_text: string }>> {
+  const ai = getAiClient();
+  if (!ai) {
+    throw new Error('GEMINI_API_KEY არ არის კონფიგურირებული სერვერზე.');
+  }
+  const clean = items.slice(0, 60).map((it) => ({
+    id: Number(it.id),
+    text: String(it.text || '').trim().slice(0, 600),
+  })).filter((it) => it.text);
+  if (clean.length === 0) return [];
+
+  const schema = {
+    type: 'object',
+    properties: {
+      items: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'number' },
+            tts_text: { type: 'string' },
+          },
+          required: ['id', 'tts_text'],
+        },
+      },
+    },
+    required: ['items'],
+  };
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-helium',
+    system_instruction: [
+      'You are a Georgian TTS pronunciation specialist.',
+      'Convert every number, date, year, currency, percentage, abbreviation, acronym, and Latin brand/foreign name into natural, phonetically accurate spoken Georgian script so Georgian TTS reads it flawlessly.',
+      'Keep the exact meaning and sentence structure intact. Return ONLY valid JSON matching the schema.',
+    ].join('\n'),
+    input: JSON.stringify({ items: clean }),
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema,
+    },
+    generation_config: { thinking_level: 'low' },
+    store: false,
+  });
+
+  const raw = (interaction.output_text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  const parsed = JSON.parse(raw) as { items?: Array<{ id: number; tts_text: string }> };
+  return (parsed.items || [])
+    .filter((i) => i && Number.isFinite(Number(i.id)) && String(i.tts_text || '').trim())
+    .map((i) => ({ id: Number(i.id), tts_text: String(i.tts_text).trim() }));
+}
+

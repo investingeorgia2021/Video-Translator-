@@ -4,6 +4,7 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import {
   getAllowedEdgeVoices,
   getTargetLanguageSpec,
+  isGttsSupported,
   type ElevenLabsChannelSettings,
   type TargetLanguageCode,
   type TtsEngine,
@@ -269,8 +270,38 @@ export async function synthesizeWithFallback(
   const targetLang: TargetLanguageCode = opts.targetLang || 'ka';
 
   if (opts.ttsEngine === 'gtts') {
-    await synthesizeGoogleFreeTts(opts.text, opts.outMp3Path, opts.workDir, prefix, targetLang);
-    return { engineUsed: `Google უფასო TTS (${targetLang.toUpperCase()})` };
+    if (!isGttsSupported(targetLang)) {
+      opts.onLog?.(
+        `${opts.segmentLabel ? `${opts.segmentLabel}: ` : ''}Google უფასო TTS არ უჭერს მხარს ქართულ ენას — ავტომატურად ირთვება უფასო Edge Neural (${opts.voice})...`,
+      );
+      await synthesizeEdgeTts(
+        opts.text,
+        opts.outMp3Path,
+        opts.voice,
+        opts.rate,
+        opts.pitch,
+        targetLang,
+      );
+      return { engineUsed: `Edge Neural (${opts.voice})` };
+    }
+    try {
+      await synthesizeGoogleFreeTts(opts.text, opts.outMp3Path, opts.workDir, prefix, targetLang);
+      return { engineUsed: `Google უფასო TTS (${targetLang.toUpperCase()})` };
+    } catch (gttsErr) {
+      const errText = gttsErr instanceof Error ? gttsErr.message : 'უცნობი შეცდომა';
+      opts.onLog?.(
+        `${opts.segmentLabel ? `${opts.segmentLabel}: ` : ''}Google უფასო TTS შეფერხდა (${errText}) — ავტომატურად გადართვა Edge Neural-ზე...`,
+      );
+      await synthesizeEdgeTts(
+        opts.text,
+        opts.outMp3Path,
+        opts.voice,
+        opts.rate,
+        opts.pitch,
+        targetLang,
+      );
+      return { engineUsed: `Edge Neural (${opts.voice})` };
+    }
   }
 
   if (opts.ttsEngine === 'gemini') {
@@ -298,7 +329,7 @@ export async function synthesizeWithFallback(
     return { engineUsed: `ElevenLabs ${modelId} (${voiceLabel})` };
   }
 
-  // Primary Default: Edge Neural TTS with automatic free Google Translate fallback
+  // Primary Default: Edge Neural TTS with automatic free Google Translate fallback (when language is supported)
   try {
     await synthesizeEdgeTts(
       opts.text,
@@ -311,6 +342,11 @@ export async function synthesizeWithFallback(
     return { engineUsed: `Edge Neural (${opts.voice})` };
   } catch (edgeErr) {
     const errText = edgeErr instanceof Error ? edgeErr.message : 'უცნობი შეცდომა';
+    if (!isGttsSupported(targetLang)) {
+      throw new Error(
+        `${errText} (Google უფასო TTS ქართულ ენას არ უჭერს მხარს — გთხოვთ სცადოთ ხელახლა).`,
+      );
+    }
     opts.onLog?.(
       `${opts.segmentLabel ? `${opts.segmentLabel}: ` : ''}Edge Neural TTS შეფერხდა (${errText}) — ავტომატურად გადართვა Google უფასო TTS-ზე...`,
     );

@@ -1,10 +1,16 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import {
   MAX_SPEAKER_CHANNELS,
+  applyGlossaryToText,
   parseFlexibleSegmentsJson,
+  parseSmartAudioInput,
+  sanitizeGlossaryRules,
+  segmentsToAss,
   segmentsToSrt,
   segmentsToVtt,
+  type AudioFlowMode,
   type AudioFromJsonRequest,
   type PlacedSegment,
   type PrepareMode,
@@ -27,6 +33,7 @@ import {
   extractOriginalAudio,
   extractWavPcm,
   isDirectMediaUrl,
+  mixAndMasterAudioOnly,
   mixAndMuxFinalVideo,
   probeMedia,
   runReplicateDemucs,
@@ -46,6 +53,7 @@ export interface PrepareParams {
   sourceLang: string;
   targetLang?: TargetLanguageCode;
   model: string;
+  forceAudioOnly?: boolean;
 }
 
 export async function runPreparePipeline(job: Job, params: PrepareParams): Promise<void> {
@@ -93,30 +101,43 @@ export async function runPreparePipeline(job: Job, params: PrepareParams): Promi
 
     job.sourcePath = sourceVideoPath;
 
-    addJobLog(job, 'ვიდეოს მეტამონაცემების ანალიზი FFprobe-ით...');
+    addJobLog(job, 'მედია ფაილის მეტამონაცემების ანალიზი FFprobe-ით...');
     const probe = await probeMedia(sourceVideoPath);
-    if (!probe.hasVideo) {
-      throw new Error('ატვირთულ ფაილში ვიდეო ნაკადი ვერ მოიძებნა. გთხოვთ ატვირთოთ ვალიდური ვიდეო.');
+    const treatAsAudioOnly = Boolean(params.forceAudioOnly || (!probe.hasVideo && probe.hasAudio));
+    if (params.forceAudioOnly && !probe.hasAudio) {
+      throw new Error('ატვირთულ ფაილში აუდიო ნაკადი ვერ მოიძებნა. გთხოვთ ატვირთოთ ვალიდური აუდიო ფაილი.');
+    }
+    if (!probe.hasVideo && !probe.hasAudio) {
+      throw new Error('ატვირთულ ფაილში არც ვიდეო და არც აუდიო ნაკადი ვერ მოიძებნა. გთხოვთ ატვირთოთ ვალიდური ფაილი.');
     }
     if (probe.duration <= 0) {
-      throw new Error('ვიდეოს ხანგრძლივობის დადგენა ვერ მოხერხდა.');
+      throw new Error('ფაილის ხანგრძლივობის დადგენა ვერ მოხერხდა.');
     }
 
     job.duration = probe.duration;
-    job.audioChannels = probe.audioChannels;
-    addJobLog(
-      job,
-      `ვიდეო მზადაა: ხანგრძლივობა ${probe.duration.toFixed(2)} წმ · ${probe.width}×${probe.height} · აუდიო არხები: ${probe.audioChannels || 0}.`,
-    );
+    job.audioChannels = probe.audioChannels || 2;
+    if (treatAsAudioOnly) {
+      job.isAudioOnly = true;
+      addJobLog(
+        job,
+        `აუდიო-მხოლოდ რეჟიმი: ხანგრძლივობა ${probe.duration.toFixed(2)} წმ · აუდიო არხები: ${probe.audioChannels || 1} (ვიდეო/MP4 არ შეიქმნება).`,
+      );
+    } else {
+      job.isAudioOnly = false;
+      addJobLog(
+        job,
+        `ვიდეო მზადაა: ხანგრძლივობა ${probe.duration.toFixed(2)} წმ · ${probe.width}×${probe.height} · აუდიო არხები: ${probe.audioChannels || 0}.`,
+      );
+    }
     setJobProgress(job, 48);
 
     if (probe.hasAudio) {
       const origAudioPath = resolveSafeChildPath(job.dir, 'original_audio.mp3');
-      addJobLog(job, 'ორიგინალი აუდიო ბილიკის ამოღება...');
+      addJobLog(job, job.isAudioOnly ? 'ორიგინალი აუდიოს კონვერტაცია და მომზადება...' : 'ორიგინალი აუდიო ბილიკის ამოღება...');
       await extractOriginalAudio(sourceVideoPath, origAudioPath);
       job.originalAudioPath = origAudioPath;
     } else {
-      addJobLog(job, 'შენიშვნა: საწყის ვიდეოს არ აქვს აუდიო ტრეკი — დაემატება სუფთა ქართული გახმოვანება.');
+      addJobLog(job, 'შენიშვნა: საწყის ვიდეოს არ აქვს აუდიო ტრეკი — დაემატება სუფთა გახმოვანება.');
     }
     setJobProgress(job, 62);
 
@@ -184,8 +205,13 @@ export async function runRenderPipeline(
     if (req.targetLang) {
       job.targetLang = req.targetLang;
     }
+    if (req.audioOnly) {
+      job.isAudioOnly = true;
+    }
     if (!job.sourcePath || !fs.existsSync(job.sourcePath)) {
-      throw new Error('საწყისი ვიდეო ფაილი ვერ მოიძებნა. თავიდან ატვირთეთ ვიდეო.');
+      if (!job.isAudioOnly || !job.originalAudioPath || !fs.existsSync(job.originalAudioPath)) {
+        throw new Error('საწყისი მედია ფაილი ვერ მოიძებნა. თავიდან ატვირთეთ ფაილი.');
+      }
     }
 
     const defaultChannel: SpeakerChannel = {
@@ -224,17 +250,26 @@ export async function runRenderPipeline(
       return !ch.muted;
     };
 
+    const glossaryRules = sanitizeGlossaryRules(req.glossaryRules);
+    let glossaryAppliedHits = 0;
+
     const sanitizedSegments: Segment[] = req.segments
-      .map((s) => ({
-        id: Number(s.id) || 0,
-        start: Math.max(0, Number(s.start) || 0),
-        end: Math.max(0.1, Number(s.end) || 0.5),
-        original: String(s.original || '').trim(),
-        text: String(s.text || '').trim(),
-        tts_text: String(s.tts_text || s.text || '').trim(),
-        channelId: typeof s.channelId === 'string' && s.channelId.trim() ? s.channelId.trim() : fallbackChannel.id,
-        speaker: typeof s.speaker === 'string' ? s.speaker.trim() : undefined,
-      }))
+      .map((s) => {
+        const displayText = String(s.text || '').trim();
+        const rawTtsText = String(s.tts_text || s.text || '').trim();
+        const gloss = applyGlossaryToText(rawTtsText, glossaryRules);
+        glossaryAppliedHits += gloss.matchedCount;
+        return {
+          id: Number(s.id) || 0,
+          start: Math.max(0, Number(s.start) || 0),
+          end: Math.max(0.1, Number(s.end) || 0.5),
+          original: String(s.original || '').trim(),
+          text: displayText,
+          tts_text: gloss.text,
+          channelId: typeof s.channelId === 'string' && s.channelId.trim() ? s.channelId.trim() : fallbackChannel.id,
+          speaker: typeof s.speaker === 'string' ? s.speaker.trim() : undefined,
+        };
+      })
       .filter((s) => {
         if (s.tts_text.length === 0) return false;
         const ch = resolveChannelForSegment(s.channelId);
@@ -255,11 +290,18 @@ export async function runRenderPipeline(
     job.error = undefined;
     job.placedSegments = [];
     setJobProgress(job, 5, 'rendering');
+    if (glossaryAppliedHits > 0) {
+      addJobLog(job, `გამოთქმის ლექსიკონი: გამოყენებულია ${glossaryAppliedHits} ჩანაცვლება (სუბტიტრები უცვლელია).`);
+    }
 
     const partsDir = resolveSafeChildPath(job.dir, 'parts');
     partsDirToClean = partsDir;
     fs.rmSync(partsDir, { recursive: true, force: true });
     fs.mkdirSync(partsDir, { recursive: true });
+
+    const ttsCacheDir = resolveSafeChildPath(job.dir, 'tts_cache');
+    fs.mkdirSync(ttsCacheDir, { recursive: true });
+    let ttsCacheHits = 0;
 
     let activeSegments = sanitizedSegments;
     const total = activeSegments.length;
@@ -314,10 +356,33 @@ export async function runRenderPipeline(
       }
     }
 
+    const audioFlowMode: AudioFlowMode =
+      req.audioFlowMode === 'cap_pauses' ||
+      req.audioFlowMode === 'continuous' ||
+      req.audioFlowMode === 'original'
+        ? req.audioFlowMode
+        : job.isAudioOnly
+          ? 'cap_pauses'
+          : 'original';
+    const maxPauseSec = Math.max(
+      0.15,
+      Math.min(3.0, Number(req.maxPauseSec ?? (job.isAudioOnly ? 0.9 : 99))),
+    );
+    const trimInternalPauses =
+      typeof req.trimInternalPauses === 'boolean'
+        ? req.trimInternalPauses
+        : Boolean(job.isAudioOnly);
+
     const activeChannelIds = new Set(activeSegments.map((s) => resolveChannelForSegment(s.channelId).id));
     addJobLog(
       job,
-      `იწყება ${total} სეგმენტის გახმოვანება (${activeChannelIds.size} დიქტორის არხი · პაუზა-პრიორიტეტი ${Math.round(minGap * 1000)}მწმ · ${strictSync ? 'ნულოვანი დრიფტი' : `მაქს. ${maxAtempo.toFixed(2)}×`})...`,
+      `იწყება ${total} სეგმენტის გახმოვანება (${activeChannelIds.size} დიქტორის არხი · ${
+        audioFlowMode === 'continuous'
+          ? `უწყვეტი ნაკადი ${maxPauseSec.toFixed(2)}წმ`
+          : audioFlowMode === 'cap_pauses'
+            ? `მაქს. პაუზა ${maxPauseSec.toFixed(2)}წმ`
+            : `პაუზა-პრიორიტეტი ${Math.round(minGap * 1000)}მწმ`
+      }${trimInternalPauses ? ' · შიდა პაუზების შეკუმშვა' : ''})...`,
     );
 
     // Step 1 & 2: Synthesize every segment & trim ONLY outer dead silence first (preserving natural internal pauses)
@@ -331,12 +396,37 @@ export async function runRenderPipeline(
       const engineChoice = ch.ttsEngine || req.ttsEngine;
       const voiceChoice = ch.voice || req.voice;
 
+      const activeEl = ch.elevenLabs || req.elevenLabs;
+      const cacheKey = crypto
+        .createHash('sha256')
+        .update(
+          JSON.stringify({
+            text: seg.tts_text,
+            engine: engineChoice,
+            voice: voiceChoice,
+            rate: baseRate,
+            pitch: basePitch,
+            targetLang: req.targetLang || 'ka',
+            el: engineChoice === 'elevenlabs' ? activeEl || null : null,
+          }),
+        )
+        .digest('hex')
+        .slice(0, 24);
+      const cachedMp3 = resolveSafeChildPath(ttsCacheDir, `${cacheKey}.mp3`);
+
       let engineUsed: string = engineChoice;
       const preSynthesizedWav = cachedActiveWavs.get(seg.id);
       if (preSynthesizedWav && fs.existsSync(preSynthesizedWav)) {
         // Reuse exact winning WAV from active_tts AI-fit so paid ElevenLabs credits are NEVER spent twice!
         fs.copyFileSync(preSynthesizedWav, trimWav);
         engineUsed = `${engineChoice} (AI-fit cached)`;
+        ttsCacheHits++;
+      } else if (fs.existsSync(cachedMp3) && fs.statSync(cachedMp3).size > 256) {
+        // Fast partial re-render: reuse previously synthesized unchanged phrase from persistent job cache
+        fs.copyFileSync(cachedMp3, rawMp3);
+        engineUsed = `${engineChoice} (cached)`;
+        ttsCacheHits++;
+        await trimSilenceToStereo44kWav(rawMp3, trimWav, trimInternalPauses);
       } else {
         const synth = await synthesizeWithFallback({
           text: seg.tts_text,
@@ -348,13 +438,26 @@ export async function runRenderPipeline(
           pitch: basePitch,
           targetLang: req.targetLang || 'ka',
           elevenLabsApiKey,
-          elevenLabsSettings: ch.elevenLabs || req.elevenLabs,
+          elevenLabsSettings: activeEl,
           segmentLabel: `სეგმენტი #${seg.id} (${ch.name})`,
           onLog: (m) => addJobLog(job, m),
         });
         engineUsed = synth.engineUsed;
-        // Trim outer silence ONLY first so ElevenLabs/neural natural pauses remain intact when phrase fits
-        await trimSilenceToStereo44kWav(rawMp3, trimWav, false);
+        if (fs.existsSync(rawMp3) && fs.statSync(rawMp3).size > 256) {
+          const tmpCache = resolveSafeChildPath(ttsCacheDir, `${cacheKey}.${process.pid}.tmp`);
+          try {
+            fs.copyFileSync(rawMp3, tmpCache);
+            fs.renameSync(tmpCache, cachedMp3);
+          } catch {
+            try {
+              fs.rmSync(tmpCache, { force: true });
+            } catch {
+              // Ignore cache write errors
+            }
+          }
+        }
+        // Trim outer silence (and optionally long internal pauses for compact audio dubbing)
+        await trimSilenceToStereo44kWav(rawMp3, trimWav, trimInternalPauses);
       }
 
       completedCount++;
@@ -376,9 +479,19 @@ export async function runRenderPipeline(
         channelId: ch.id,
         channelName: ch.name,
         voiceProfile: (ch.voiceProfile || seg.voiceProfile) as VoiceProfileId | undefined,
+        customVoiceProfile: ch.customVoiceProfile,
         volumeGain: Number(ch.volume ?? 1.0),
       };
     });
+
+    job.ttsCacheHits = ttsCacheHits;
+    job.ttsCacheTotal = total;
+    if (ttsCacheHits > 0) {
+      addJobLog(
+        job,
+        `TTS ქეში: ${ttsCacheHits}/${total} უცვლელი ფრაზა მყისიერად აღდგა ქეშიდან (დაიზოგა დრო და კვოტა).`,
+      );
+    }
 
     // Step 3: Pause-First Zero-Drift Sync + Sample-Accurate PCM Stitching (44100 Hz, 16-bit stereo)
     // Voices are NEVER slowed down (factor >= 1.0): shorter phrases keep 1.00x and fill the remaining slot with natural pause.
@@ -395,6 +508,8 @@ export async function runRenderPipeline(
     const placedSegments: PlacedSegment[] = [];
     let nativeReSynthCount = 0;
     let internalPauseCompressedCount = 0;
+    let cappedPauseCount = 0;
+    let savedPauseSec = 0;
 
     for (let i = 0; i < activeSegments.length; i++) {
       const seg = activeSegments[i];
@@ -405,20 +520,62 @@ export async function runRenderPipeline(
       let engineUsedFinal = meta.engineUsed;
 
       const targetStart = seg.start;
-      const driftBefore = Math.max(0, currentFrame / SAMPLE_RATE - targetStart);
+      const prevEndSec = currentFrame / SAMPLE_RATE;
+      const driftBefore = Math.max(0, prevEndSec - targetStart);
       const effectiveGap =
         i > 0 ? (strictSync && driftBefore > 0.35 ? Math.min(minGap, 0.03) : minGap) : 0;
-      const actualStart = Math.max(targetStart, currentFrame / SAMPLE_RATE + effectiveGap);
 
-      // Strict deadline from original timeline (last segment MUST fit before videoDuration - 0.05)
+      let actualStart: number;
+      if (audioFlowMode === 'continuous') {
+        if (i === 0) {
+          actualStart = 0;
+          if (targetStart > 0.25) {
+            cappedPauseCount++;
+            savedPauseSec += targetStart;
+          }
+        } else {
+          const origGap = Math.max(0, targetStart - prevEndSec);
+          actualStart = prevEndSec + maxPauseSec;
+          if (origGap > maxPauseSec + 0.15) {
+            cappedPauseCount++;
+            savedPauseSec += origGap - maxPauseSec;
+          }
+        }
+      } else if (audioFlowMode === 'cap_pauses') {
+        if (i === 0) {
+          actualStart = Math.min(Math.max(0, targetStart), maxPauseSec);
+          if (targetStart > maxPauseSec + 0.15) {
+            cappedPauseCount++;
+            savedPauseSec += targetStart - actualStart;
+          }
+        } else {
+          const rawDesiredStart = Math.max(targetStart, prevEndSec + effectiveGap);
+          const rawGap = rawDesiredStart - prevEndSec;
+          if (rawGap > maxPauseSec) {
+            cappedPauseCount++;
+            savedPauseSec += rawGap - maxPauseSec;
+            actualStart = prevEndSec + maxPauseSec;
+          } else {
+            actualStart = rawDesiredStart;
+          }
+        }
+      } else {
+        actualStart = Math.max(targetStart, prevEndSec + effectiveGap);
+      }
+
+      // Strict deadline from original timeline (in compact audio modes keep natural 1.0x speed unless original mode)
       const isLastSegment = i === activeSegments.length - 1;
-      const nextDeadline = !isLastSegment
-        ? activeSegments[i + 1].start - minGap
-        : job.duration > 0.5
-          ? job.duration - 0.05
-          : actualStart + rawDur;
+      const nextDeadline =
+        audioFlowMode !== 'original'
+          ? actualStart + rawDur
+          : !isLastSegment
+            ? activeSegments[i + 1].start - minGap
+            : job.duration > 0.5
+              ? job.duration - 0.05
+              : actualStart + rawDur;
 
-      const available = Math.max(0.3, nextDeadline - actualStart);
+      const available =
+        audioFlowMode !== 'original' ? rawDur : Math.max(0.3, nextDeadline - actualStart);
 
       // Stage 0 (0-credit): If phrase overflows, compress long internal dead pauses (>0.22s) BEFORE touching voice speed
       if (rawDur > available) {
@@ -500,7 +657,16 @@ export async function runRenderPipeline(
       // Preserve pure studio timbre of real ElevenLabs voices (skip synthetic formant shifting)
       const effectiveVoiceProfile =
         meta.ttsEngine === 'elevenlabs' ? undefined : meta.voiceProfile;
-      await applyAtempoToWav(activeTrimWav, fitWav, factor, meta.volumeGain, effectiveVoiceProfile);
+      const effectiveCustomProfile =
+        meta.ttsEngine === 'elevenlabs' ? undefined : meta.customVoiceProfile;
+      await applyAtempoToWav(
+        activeTrimWav,
+        fitWav,
+        factor,
+        meta.volumeGain,
+        effectiveVoiceProfile,
+        effectiveCustomProfile,
+      );
 
       const { pcm: segPcm, durationSec: placedDur } = extractWavPcm(fitWav);
       const targetFrame = Math.max(currentFrame, Math.round(actualStart * SAMPLE_RATE));
@@ -552,9 +718,24 @@ export async function runRenderPipeline(
       );
     }
 
-    // Lock stitched PCM audio track to EXACT video duration (pad trailing silence or cleanly cap overflow)
+    if (cappedPauseCount > 0) {
+      addJobLog(
+        job,
+        `პაუზების კონტროლი: შეიკუმშა ${cappedPauseCount} გრძელი პაუზა (დაიზოგა ${savedPauseSec.toFixed(1)} წმ მკვდარი სიჩუმე).`,
+      );
+    }
+
+    // Lock stitched PCM audio track:
+    // - Video or 'original' mode: exact job.duration
+    // - Audio-only compact modes ('cap_pauses' / 'continuous'): stop cleanly 0.25s after final speech (no dead tail)
     let finalPcmChunks = pcmChunks;
-    if (job.duration > 0) {
+    let finalMixTargetDuration = job.duration;
+    if (job.isAudioOnly && audioFlowMode !== 'original') {
+      const tailPadFrames = Math.round(0.25 * SAMPLE_RATE);
+      pcmChunks.push(Buffer.alloc(tailPadFrames * BYTES_PER_FRAME));
+      currentFrame += tailPadFrames;
+      finalMixTargetDuration = Math.max(0.5, currentFrame / SAMPLE_RATE);
+    } else if (job.duration > 0) {
       const exactVideoFrames = Math.round(job.duration * SAMPLE_RATE);
       if (exactVideoFrames > currentFrame) {
         pcmChunks.push(Buffer.alloc((exactVideoFrames - currentFrame) * BYTES_PER_FRAME));
@@ -593,6 +774,20 @@ export async function runRenderPipeline(
     fs.writeFileSync(vttPath, segmentsToVtt(subtitleRows), 'utf8');
     job.outputVttPath = vttPath;
 
+    const assSourcePath = job.sourcePath && fs.existsSync(job.sourcePath) ? job.sourcePath : undefined;
+    const srcProbe = assSourcePath && !job.isAudioOnly ? await probeMedia(assSourcePath).catch(() => null) : null;
+    const assPath = resolveSafeChildPath(job.dir, 'georgian_dub_actual.ass');
+    fs.writeFileSync(
+      assPath,
+      segmentsToAss(subtitleRows, {
+        playResX: srcProbe?.width || 1280,
+        playResY: srcProbe?.height || 720,
+        fontName: 'Noto Sans Georgian',
+      }),
+      'utf8',
+    );
+    job.outputAssPath = assPath;
+
     const syncJsonPath = resolveSafeChildPath(job.dir, 'georgian_sync_actual.json');
     fs.writeFileSync(
       syncJsonPath,
@@ -628,9 +823,11 @@ export async function runRenderPipeline(
             : 'ფონური ატმოსფეროს დამუშავება: მონო მეტყველების დიაპაზონის ჩახშობა...',
         );
         setJobProgress(job, 80);
+        const bgSourcePath =
+          job.sourcePath && fs.existsSync(job.sourcePath) ? job.sourcePath : job.originalAudioPath!;
         const extractedWav = resolveSafeChildPath(job.dir, 'bg_music_extracted.wav');
         await extractBackgroundMusicFree(
-          job.sourcePath,
+          bgSourcePath,
           extractedWav,
           job.audioChannels,
           vocalSuppression,
@@ -665,8 +862,10 @@ export async function runRenderPipeline(
           job,
           'ინსტრუმენტალი ან სერვერის Replicate ტოკენი არ არის დაყენებული — გამოიყენება უფასო FFmpeg ვოკალის ჩახშობა.',
         );
+        const bgSourcePath =
+          job.sourcePath && fs.existsSync(job.sourcePath) ? job.sourcePath : job.originalAudioPath!;
         await extractBackgroundMusicFree(
-          job.sourcePath,
+          bgSourcePath,
           extractedWav,
           job.audioChannels,
           vocalSuppression,
@@ -683,42 +882,77 @@ export async function runRenderPipeline(
       addJobLog(job, 'რეჟიმი: მხოლოდ დუბლირებული ხმა (ორიგინალი აუდიო სრულად ჩანაცვლდება).');
     }
 
-    // Step 6: Browser-Safe Video Muxing + Sidechain Ducking (no mov_text inside preview MP4)
-    addJobLog(
-      job,
-      bgWavPath
-        ? 'საბოლოო MP4 ვიდეოს აწყობა (Sidechain Ducking + კოდეკის თავსებადობის შემოწმება)...'
-        : 'საბოლოო MP4 ვიდეოს აწყობა (100% გახმოვანება + კოდეკის თავსებადობის შემოწმება)...',
-    );
+    // Step 6: Browser-Safe Video Muxing OR Audio-Only Master Export + Sidechain Ducking
     setJobProgress(job, 90);
+    const masteringPreset = req.masteringPreset || 'broadcast_14';
+    job.masteringPreset = masteringPreset;
 
-    const outMp4Path = resolveSafeChildPath(job.dir, 'dubbed_ka.mp4');
-    const muxResult = await mixAndMuxFinalVideo({
-      sourceVideoPath: job.sourcePath,
-      georgianWavPath: georgianWavPath,
-      bgWavPath,
-      musicVolume,
-      videoDuration: job.duration,
-      outputMp4Path: outMp4Path,
-      targetLang: req.targetLang || job.targetLang || 'ka',
-      onLog: (m) => addJobLog(job, m),
-    });
+    if (job.isAudioOnly) {
+      addJobLog(
+        job,
+        bgWavPath
+          ? 'საბოლოო მასტერ აუდიოს აწყობა (Sidechain Ducking + Broadcast მასტერინგი)...'
+          : 'საბოლოო სუფთა გახმოვანებული აუდიოს მასტერინგი (WAV + MP3)...',
+      );
+      const outMixWavPath = resolveSafeChildPath(job.dir, 'dubbed_mix_master.wav');
+      const outMixMp3Path = resolveSafeChildPath(job.dir, 'dubbed_mix_master.mp3');
+      await mixAndMasterAudioOnly({
+        voiceWavPath: georgianWavPath,
+        bgWavPath,
+        musicVolume,
+        targetDuration: finalMixTargetDuration,
+        outputWavPath: outMixWavPath,
+        outputMp3Path: outMixMp3Path,
+        masteringPreset,
+        onLog: (m) => addJobLog(job, m),
+      });
 
-    const outStat = fs.statSync(outMp4Path);
-    if (outStat.size <= 4096) {
-      throw new Error('საბოლოო MP4 ფაილი დაზიანებულია ან ცარიელია.');
+      const mixMp3Stat = fs.statSync(outMixMp3Path);
+      job.outputMixWavPath = outMixWavPath;
+      job.outputMixMp3Path = outMixMp3Path;
+      job.renderCompletedAt = Date.now();
+      setJobProgress(job, 100, 'completed');
+      addJobLog(
+        job,
+        `მზადაა! დუბლირებული აუდიო (dubbed_${job.targetLang}.mp3 · ${(mixMp3Stat.size / (1024 * 1024)).toFixed(2)} MB) წარმატებით აეწყო.`,
+      );
+    } else {
+      addJobLog(
+        job,
+        bgWavPath
+          ? 'საბოლოო MP4 ვიდეოს აწყობა (Sidechain Ducking + კოდეკის თავსებადობის შემოწმება)...'
+          : 'საბოლოო MP4 ვიდეოს აწყობა (100% გახმოვანება + კოდეკის თავსებადობის შემოწმება)...',
+      );
+
+      const outMp4Path = resolveSafeChildPath(job.dir, 'dubbed_ka.mp4');
+      const muxResult = await mixAndMuxFinalVideo({
+        sourceVideoPath: job.sourcePath!,
+        georgianWavPath: georgianWavPath,
+        bgWavPath,
+        musicVolume,
+        videoDuration: job.duration,
+        outputMp4Path: outMp4Path,
+        targetLang: req.targetLang || job.targetLang || 'ka',
+        masteringPreset,
+        onLog: (m) => addJobLog(job, m),
+      });
+
+      const outStat = fs.statSync(outMp4Path);
+      if (outStat.size <= 4096) {
+        throw new Error('საბოლოო MP4 ფაილი დაზიანებულია ან ცარიელია.');
+      }
+
+      job.videoTranscoded = muxResult.videoTranscoded;
+      job.sourceVideoCodec = muxResult.sourceVideoCodec;
+      job.sourcePixFmt = muxResult.sourcePixFmt;
+      job.outputMp4Path = outMp4Path;
+      job.renderCompletedAt = Date.now();
+      setJobProgress(job, 100, 'completed');
+      addJobLog(
+        job,
+        `მზადაა! საბოლოო ვიდეო (dubbed_${job.targetLang}.mp4 · ${(outStat.size / (1024 * 1024)).toFixed(2)} MB) წარმატებით აეწყო.`,
+      );
     }
-
-    job.videoTranscoded = muxResult.videoTranscoded;
-    job.sourceVideoCodec = muxResult.sourceVideoCodec;
-    job.sourcePixFmt = muxResult.sourcePixFmt;
-    job.outputMp4Path = outMp4Path;
-    job.renderCompletedAt = Date.now();
-    setJobProgress(job, 100, 'completed');
-    addJobLog(
-      job,
-      `მზადაა! საბოლოო ვიდეო (dubbed_${job.targetLang}.mp4 · ${(outStat.size / (1024 * 1024)).toFixed(2)} MB) წარმატებით აეწყო.`,
-    );
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'გახმოვანებისას დაფიქსირდა მოულოდნელი შეცდომა.';
     job.error = msg;
@@ -750,22 +984,30 @@ export async function runAudioOnlyPipeline(
     job.error = undefined;
     job.placedSegments = [];
     setJobProgress(job, 5, 'rendering');
-    addJobLog(job, `იწყება აუდიოს გენერაცია JSON-დან (${job.targetLang.toUpperCase()})...`);
+    addJobLog(job, `იწყება აუდიოს გენერაცია ტექსტი/JSON-იდან (${job.targetLang.toUpperCase()})...`);
 
     let sourceSegments: Segment[] = Array.isArray(req.segments) ? req.segments : [];
     let autoChannels: SpeakerChannel[] | undefined;
 
-    if (sourceSegments.length === 0 && req.segmentsJson && req.segmentsJson.trim()) {
-      const parsed = parseFlexibleSegmentsJson(req.segmentsJson, {
+    const rawSourceInput =
+      typeof req.rawText === 'string' && req.rawText.trim()
+        ? req.rawText
+        : typeof req.segmentsJson === 'string' && req.segmentsJson.trim()
+          ? req.segmentsJson
+          : '';
+
+    if (sourceSegments.length === 0 && rawSourceInput) {
+      const parsed = parseSmartAudioInput(rawSourceInput, req.inputFormat || 'auto', {
         allowTimeless: true,
         defaultPauseSec: Math.max(0.1, (Number(req.pauseBetweenMs) || 400) / 1000),
+        targetLang: job.targetLang,
       });
       if (!parsed.ok) {
-        throw new Error(parsed.error || 'JSON ფორმატი არასწორია.');
+        throw new Error(parsed.error || 'ტექსტის ან JSON-ის ფორმატი არასწორია.');
       }
       sourceSegments = parsed.segments;
       autoChannels = parsed.suggestedChannels;
-      addJobLog(job, `JSON წაკითხულია: ${parsed.summary}`);
+      addJobLog(job, `წყარო წაკითხულია: ${parsed.summary}`);
     }
 
     const defaultChannel: SpeakerChannel = {
@@ -811,26 +1053,38 @@ export async function runAudioOnlyPipeline(
     const minGap = Math.max(0.01, Math.min(0.25, Number(req.minGap ?? 0.05)));
     const maxAtempo = Math.max(1.0, Math.min(1.6, Number(req.maxAtempo) || 1.3));
 
+    const glossaryRules = sanitizeGlossaryRules(req.glossaryRules);
+    let glossaryAppliedHits = 0;
+
     const sanitizedSegments: Segment[] = sourceSegments
-      .map((s, idx) => ({
-        id: Number(s.id) || idx + 1,
-        start: Math.max(0, Number(s.start) || 0),
-        end: Math.max(0.1, Number(s.end) || 0.5),
-        original: String(s.original || '').trim(),
-        text: String(s.text || '').trim(),
-        tts_text: String(s.tts_text || s.text || '').trim(),
-        channelId:
-          typeof s.channelId === 'string' && s.channelId.trim()
-            ? s.channelId.trim()
-            : fallbackChannel.id,
-        speaker: typeof s.speaker === 'string' ? s.speaker.trim() : undefined,
-        voiceProfile: s.voiceProfile,
-      }))
+      .map((s, idx) => {
+        const displayText = String(s.text || '').trim();
+        const rawTtsText = String(s.tts_text || s.text || '').trim();
+        const gloss = applyGlossaryToText(rawTtsText, glossaryRules);
+        glossaryAppliedHits += gloss.matchedCount;
+        return {
+          id: Number(s.id) || idx + 1,
+          start: Math.max(0, Number(s.start) || 0),
+          end: Math.max(0.1, Number(s.end) || 0.5),
+          original: String(s.original || '').trim(),
+          text: displayText,
+          tts_text: gloss.text,
+          channelId:
+            typeof s.channelId === 'string' && s.channelId.trim()
+              ? s.channelId.trim()
+              : fallbackChannel.id,
+          speaker: typeof s.speaker === 'string' ? s.speaker.trim() : undefined,
+          voiceProfile: s.voiceProfile,
+        };
+      })
       .filter((s) => {
         if (s.tts_text.length === 0) return false;
         const ch = resolveChannelForSegment(s.channelId);
         return isChannelAudible(ch);
       });
+    if (glossaryAppliedHits > 0) {
+      addJobLog(job, `გამოთქმის ლექსიკონი: გამოყენებულია ${glossaryAppliedHits} ჩანაცვლება (ტექსტი უცვლელია).`);
+    }
 
     if (timingMode === 'timecoded') {
       sanitizedSegments.sort((a, b) => a.start - b.start);
@@ -882,8 +1136,8 @@ export async function runAudioOnlyPipeline(
         onLog: (m) => addJobLog(job, m),
       });
 
-      // Preserve natural internal pauses by default; compress internal pauses only on timecoded overflow
-      await trimSilenceToStereo44kWav(rawMp3, trimWav, false);
+      // Trim outer dead silence; optionally compress long internal dead pauses inside phrases
+      await trimSilenceToStereo44kWav(rawMp3, trimWav, Boolean(req.trimInternalPauses));
 
       completedCount++;
       const pct = 10 + (completedCount / total) * 58;
@@ -901,6 +1155,7 @@ export async function runAudioOnlyPipeline(
         channelId: ch.id,
         channelName: ch.name,
         voiceProfile: (ch.voiceProfile || seg.voiceProfile) as VoiceProfileId | undefined,
+        customVoiceProfile: ch.customVoiceProfile,
         volumeGain: Number(ch.volume ?? 1.0),
       };
     });
@@ -959,7 +1214,16 @@ export async function runAudioOnlyPipeline(
 
       const effectiveVoiceProfile =
         meta.ttsEngine === 'elevenlabs' ? undefined : meta.voiceProfile;
-      await applyAtempoToWav(activeTrimWav, fitWav, factor, meta.volumeGain, effectiveVoiceProfile);
+      const effectiveCustomProfile =
+        meta.ttsEngine === 'elevenlabs' ? undefined : meta.customVoiceProfile;
+      await applyAtempoToWav(
+        activeTrimWav,
+        fitWav,
+        factor,
+        meta.volumeGain,
+        effectiveVoiceProfile,
+        effectiveCustomProfile,
+      );
 
       const { pcm: segPcm, durationSec: placedDur } = extractWavPcm(fitWav);
       const targetFrame = Math.max(currentFrame, Math.round(targetStartSec * SAMPLE_RATE));
@@ -1005,11 +1269,57 @@ export async function runAudioOnlyPipeline(
     job.outputWavPath = georgianWavPath;
 
     addJobLog(job, 'MP3 (192 kbps), უდანაკარგო WAV, SRT და JSON ანგარიშის ფორმირება...');
-    setJobProgress(job, 86);
+    setJobProgress(job, 82);
 
     const georgianMp3Path = resolveSafeChildPath(job.dir, 'georgian_only_synced.mp3');
     await encodeWavToMp3(georgianWavPath, georgianMp3Path);
     job.outputMp3Path = georgianMp3Path;
+
+    // Optional background music mixing + loudness mastering
+    const hasCustomBg = Boolean(job.customBgPath && fs.existsSync(job.customBgPath));
+    const chosenPreset = req.masteringPreset || 'broadcast_14';
+    if (hasCustomBg && job.customBgPath) {
+      addJobLog(
+        job,
+        `ფონური მუსიკის შერევა (${job.customBgName || 'ფონური ტრეკი'} · ხმა ${Math.round((Number(req.musicVolume ?? 0.2)) * 100)}%)...`,
+      );
+      setJobProgress(job, 88);
+      const bgWavPath = resolveSafeChildPath(partsDir, 'custom_bg_44k.wav');
+      await convertAudioToStereo44kWav(job.customBgPath, bgWavPath);
+
+      const outMixWavPath = resolveSafeChildPath(job.dir, 'dubbed_mix_master.wav');
+      const outMixMp3Path = resolveSafeChildPath(job.dir, 'dubbed_mix_master.mp3');
+      await mixAndMasterAudioOnly({
+        voiceWavPath: georgianWavPath,
+        bgWavPath,
+        musicVolume: Number(req.musicVolume ?? 0.2),
+        targetDuration: job.duration,
+        outputWavPath: outMixWavPath,
+        outputMp3Path: outMixMp3Path,
+        masteringPreset: chosenPreset,
+        loopBg: true,
+        softFade: true,
+        onLog: (m) => addJobLog(job, m),
+      });
+      job.outputMixWavPath = outMixWavPath;
+      job.outputMixMp3Path = outMixMp3Path;
+    } else if (chosenPreset !== 'raw_none') {
+      // Master pure voice MP3/WAV cleanly when a mastering preset is active
+      setJobProgress(job, 90);
+      const masteredWav = resolveSafeChildPath(partsDir, 'voice_mastered.wav');
+      const masteredMp3 = resolveSafeChildPath(partsDir, 'voice_mastered.mp3');
+      await mixAndMasterAudioOnly({
+        voiceWavPath: georgianWavPath,
+        musicVolume: 0,
+        targetDuration: job.duration,
+        outputWavPath: masteredWav,
+        outputMp3Path: masteredMp3,
+        masteringPreset: chosenPreset,
+        onLog: (m) => addJobLog(job, m),
+      });
+      fs.copyFileSync(masteredWav, georgianWavPath);
+      fs.copyFileSync(masteredMp3, georgianMp3Path);
+    }
 
     const srtPath = resolveSafeChildPath(job.dir, 'georgian_dub_actual.srt');
     const srtContent = segmentsToSrt(
@@ -1030,8 +1340,11 @@ export async function runAudioOnlyPipeline(
         {
           jobId: job.id,
           mode: 'audio_only',
+          input_format: req.inputFormat || 'auto',
           timing_mode: timingMode,
           pause_between_ms: Math.round(pauseBetweenSec * 1000),
+          mastering_preset: chosenPreset,
+          has_bg_music: hasCustomBg,
           audio_duration: job.duration,
           segments: placedSegments,
         },
@@ -1046,7 +1359,9 @@ export async function runAudioOnlyPipeline(
     setJobProgress(job, 100, 'completed');
     addJobLog(
       job,
-      `მზადაა! აუდიო წარმატებით დაგენერირდა (${job.duration.toFixed(2)} წმ · MP3 + WAV + SRT).`,
+      hasCustomBg
+        ? `მზადაა! აუდიო ფონური მუსიკით დაგენერირდა (${job.duration.toFixed(2)} წმ · MP3 + WAV + SRT).`
+        : `მზადაა! აუდიო წარმატებით დაგენერირდა (${job.duration.toFixed(2)} წმ · MP3 + WAV + SRT).`,
     );
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'აუდიოს გენერაციისას დაფიქსირდა მოულოდნელი შეცდომა.';

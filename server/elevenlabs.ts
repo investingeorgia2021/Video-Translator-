@@ -347,3 +347,125 @@ export async function synthesizeElevenLabsTts(opts: ElevenLabsSynthOptions): Pro
 
   throw lastError || new Error('ElevenLabs აუდიოს გენერაცია ვერ შესრულდა.');
 }
+
+export interface ElevenLabsCloneOptions {
+  apiKey: string;
+  name: string;
+  description?: string;
+  removeBackgroundNoise?: boolean;
+  files: Array<{ filePath: string; originalName: string; mimeType?: string }>;
+}
+
+/**
+ * Creates a real Instant Voice Clone on the user's ElevenLabs account via POST /v1/voices/add.
+ * Never logs or persists the API key; never fabricates a mock voice ID.
+ */
+export async function cloneElevenLabsVoice(opts: ElevenLabsCloneOptions): Promise<{
+  voiceId: string;
+  name: string;
+}> {
+  if (!opts.apiKey || opts.apiKey.length < 10) {
+    throw new Error('ხმის კლონირებისთვის გთხოვთ დააკავშიროთ თქვენი ElevenLabs API გასაღები.');
+  }
+  const cleanName = String(opts.name || '').trim().slice(0, 80);
+  if (!cleanName) {
+    throw new Error('მიუთითეთ კლონირებული ხმის სახელი.');
+  }
+  if (!opts.files || opts.files.length === 0) {
+    throw new Error('ატვირთეთ ან ჩაწერეთ მინიმუმ 1 აუდიო ნიმუში (MP3/WAV/M4A/WEBM).');
+  }
+
+  const form = new FormData();
+  form.append('name', cleanName);
+  if (opts.description && opts.description.trim()) {
+    form.append('description', opts.description.trim().slice(0, 400));
+  }
+  if (opts.removeBackgroundNoise) {
+    form.append('remove_background_noise', 'true');
+  }
+
+  for (const f of opts.files.slice(0, 5)) {
+    const bytes = fs.readFileSync(f.filePath);
+    const mime =
+      f.mimeType && /^audio\//i.test(f.mimeType) ? f.mimeType : 'audio/mpeg';
+    const safeName = (f.originalName || 'sample.mp3').replace(/[^a-zA-Z0-9._-]/g, '_');
+    form.append('files', new Blob([bytes], { type: mime }), safeName);
+  }
+
+  const res = await fetch(`${ELEVENLABS_API_BASE}/voices/add`, {
+    method: 'POST',
+    headers: {
+      'xi-api-key': opts.apiKey,
+      Accept: 'application/json',
+    },
+    body: form,
+    signal: AbortSignal.timeout(90_000),
+  });
+
+  if (!res.ok) {
+    const parsed = await parseElevenLabsErrorMessage(res);
+    throw new Error(parsed.message);
+  }
+
+  const json = (await res.json()) as { voice_id?: string };
+  if (!isValidElevenLabsVoiceId(json.voice_id)) {
+    throw new Error('ElevenLabs-მა არ დააბრუნა ვალიდური voice_id კლონირების შემდეგ.');
+  }
+
+  return {
+    voiceId: String(json.voice_id).trim(),
+    name: cleanName,
+  };
+}
+
+export interface ElevenLabsSfxOptions {
+  apiKey: string;
+  text: string;
+  durationSeconds?: number;
+  promptInfluence?: number;
+}
+
+/**
+ * Generates real sound effects (SFX) via ElevenLabs POST /v1/sound-generation.
+ * Returns raw MP3 bytes.
+ */
+export async function generateElevenLabsSfx(opts: ElevenLabsSfxOptions): Promise<Buffer> {
+  if (!opts.apiKey || opts.apiKey.length < 10) {
+    throw new Error('SFX-ის გენერაციისთვის გთხოვთ დააკავშიროთ თქვენი ElevenLabs API გასაღები.');
+  }
+  const cleanPrompt = String(opts.text || '').trim().slice(0, 500);
+  if (!cleanPrompt) {
+    throw new Error('მიუთითეთ ხმის ეფექტის (SFX) აღწერა.');
+  }
+
+  const durationSeconds = clamp(Number(opts.durationSeconds ?? 4), 0.5, 22);
+  const promptInfluence = clamp(Number(opts.promptInfluence ?? 0.35), 0, 1);
+
+  const res = await fetch(`${ELEVENLABS_API_BASE}/sound-generation`, {
+    method: 'POST',
+    headers: {
+      'xi-api-key': opts.apiKey,
+      'Content-Type': 'application/json',
+      Accept: 'audio/mpeg',
+    },
+    body: JSON.stringify({
+      text: cleanPrompt,
+      duration_seconds: Number(durationSeconds.toFixed(1)),
+      prompt_influence: Number(promptInfluence.toFixed(2)),
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+
+  if (!res.ok) {
+    const parsed = await parseElevenLabsErrorMessage(res);
+    throw new Error(parsed.message);
+  }
+
+  const arr = await res.arrayBuffer();
+  const buf = Buffer.from(arr);
+  if (buf.length < 256) {
+    throw new Error('ElevenLabs SFX-მა ცარიელი აუდიო დააბრუნა.');
+  }
+  return buf;
+}
+

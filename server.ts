@@ -5,30 +5,52 @@ import multer from 'multer';
 import path from 'path';
 import {
   MAX_SPEAKER_CHANNELS,
+  applyGlossaryToText,
+  getEmotionSpec,
   isValidTargetLanguage,
+  sanitizeCustomVoiceProfile,
+  sanitizeGlossaryRules,
   type AudioFromJsonRequest,
   type AudioTimingMode,
   type DurationFitMeasureMode,
   type ElevenLabsChannelSettings,
   type ElevenLabsConnectResponse,
   type FitSegmentsRequest,
+  type GlossaryRule,
   type HealthResponse,
+  type MasteringPresetId,
   type MeasureSegmentsRequest,
   type MixMode,
   type PrepareMode,
   type RenderRequest,
   type Segment,
+  type SegmentEmotion,
+  type ShortsStyleId,
+  type StudioMusicTrackId,
+  type SubtitleBurnPosition,
+  type SubtitleBurnSize,
+  type SubtitleBurnStyle,
   type TargetLanguageCode,
   type TtsEngine,
+  type VoiceAcousticProfile,
   type VoiceProfileId,
 } from './src/shared/dubsync.ts';
+import { normalizeGeorgianForTts } from './src/shared/georgianNormalizer.ts';
 import { fitSegmentsDuration, measureSegmentsDuration } from './server/durationFit.ts';
 import {
+  cloneElevenLabsVoice,
   fetchElevenLabsAccount,
+  generateElevenLabsSfx,
   isServerElevenLabsConfigured,
   resolveElevenLabsApiKey,
 } from './server/elevenlabs.ts';
-import { isGeminiConfigured, translateSegmentsWithGemini } from './server/gemini.ts';
+import {
+  generatePodcastDialogueWithGemini,
+  generateYouTubePackWithGemini,
+  isGeminiConfigured,
+  polishGeorgianTtsTextWithGemini,
+  translateSegmentsWithGemini,
+} from './server/gemini.ts';
 import {
   JOBS_ROOT,
   MAX_ACTIVE_JOBS,
@@ -41,16 +63,39 @@ import {
   startJobCleanupScheduler,
 } from './server/jobs.ts';
 import {
+  analyzeAndDenoiseVoiceSample,
+  applyEmotionToMp3,
   applyVoiceProfileToMp3,
+  burnSubtitlesIntoMp4,
   checkBinaries,
+  concatChaptersAudio,
+  exportVerticalShortMp4,
   inspectChannelWithYtDlp,
+  mixVoiceWithAutoDucking,
   muxSubtitledMp4,
+  submitSyncLabsLipSync,
+  synthesizeReplicateXtts,
+  synthesizeStudioMusicTrack,
 } from './server/media.ts';
+import {
+  addReviewComment,
+  createSharePackage,
+  getSharePackage,
+  toggleReviewCommentResolved,
+} from './server/shares.ts';
 import {
   runAudioOnlyPipeline,
   runPreparePipeline,
   runRenderPipeline,
 } from './server/pipeline.ts';
+import {
+  abortChunkedUpload,
+  consumeCompletedChunkedUpload,
+  createChunkedUploadSession,
+  finalizeChunkedUpload,
+  writeChunkPart,
+  type ChunkedUploadKind,
+} from './server/chunkedUploads.ts';
 import { isSafeJobId, resolveSafeChildPath } from './server/security.ts';
 import { synthesizeWithFallback } from './server/tts.ts';
 
@@ -108,6 +153,7 @@ function createRateLimiter(windowMs: number, maxRequests: number): express.Reque
 const previewLimiter = createRateLimiter(60_000, 30);
 const aiLimiter = createRateLimiter(60_000, 15);
 const heavyJobLimiter = createRateLimiter(60_000, 12);
+const uploadChunkLimiter = createRateLimiter(60_000, 360);
 
 const upload = multer({
   dest: path.join(JOBS_ROOT, 'uploads'),
@@ -130,6 +176,7 @@ app.get('/api/health', async (_req, res) => {
       geminiConfigured: isGeminiConfigured(),
       replicateConfigured: Boolean((process.env.REPLICATE_API_TOKEN || '').trim()),
       elevenLabsConfigured: isServerElevenLabsConfigured(),
+      lipSyncConfigured: Boolean((process.env.SYNCLABS_API_KEY || '').trim()),
       freeTtsEngines: ['edge', 'gtts'],
     };
     res.json(payload);
@@ -163,6 +210,285 @@ app.post('/api/elevenlabs/connect', previewLimiter, async (req, res) => {
   } catch (err) {
     res.status(400).json({
       error: err instanceof Error ? err.message : 'ElevenLabs-თან დაკავშირება ვერ მოხერხდა.',
+    });
+  }
+});
+
+const smallAudioUpload = multer({
+  dest: path.join(JOBS_ROOT, 'uploads'),
+  limits: {
+    fileSize: 15 * 1024 * 1024, // 15 MB per sample
+    files: 5,
+    fields: 12,
+  },
+});
+
+// 1b-clone. Real ElevenLabs Instant Voice Clone Proxy (POST /v1/voices/add)
+app.post(
+  '/api/elevenlabs/clone-voice',
+  aiLimiter,
+  smallAudioUpload.array('samples', 5),
+  async (req, res) => {
+    const uploadedFiles = (Array.isArray(req.files) ? req.files : []) as Express.Multer.File[];
+    const cleanup = () => {
+      for (const f of uploadedFiles) {
+        fs.rmSync(f.path, { force: true });
+      }
+    };
+
+    try {
+      const { apiKey } = resolveElevenLabsApiKey(req.headers['x-elevenlabs-key']);
+      if (!apiKey) {
+        cleanup();
+        res.status(400).json({
+          error: 'ხმის კლონირება მოითხოვს ElevenLabs API გასაღების დაკავშირებას.',
+        });
+        return;
+      }
+
+      const name = String(req.body?.name || '').trim().slice(0, 80);
+      const description = String(req.body?.description || '').trim().slice(0, 400);
+      const removeBackgroundNoise =
+        req.body?.removeBackgroundNoise === 'true' || req.body?.removeBackgroundNoise === true;
+
+      if (!name) {
+        cleanup();
+        res.status(400).json({ error: 'გთხოვთ მიუთითოთ კლონირებული ხმის სახელი.' });
+        return;
+      }
+      if (uploadedFiles.length === 0) {
+        cleanup();
+        res.status(400).json({ error: 'ატვირთეთ ან ჩაწერეთ მინიმუმ 1 აუდიო ნიმუში.' });
+        return;
+      }
+
+      const result = await cloneElevenLabsVoice({
+        apiKey,
+        name,
+        description: description || undefined,
+        removeBackgroundNoise,
+        files: uploadedFiles.map((f) => ({
+          filePath: f.path,
+          originalName: f.originalname,
+          mimeType: f.mimetype,
+        })),
+      });
+
+      res.json({ ok: true, voiceId: result.voiceId, name: result.name });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'ხმის კლონირება ვერ მოხერხდა.',
+      });
+    } finally {
+      cleanup();
+    }
+  },
+);
+
+// 1b-sfx. Real ElevenLabs Sound Effects (SFX) Generator Proxy (POST /v1/sound-generation)
+app.post('/api/elevenlabs/sfx', previewLimiter, async (req, res) => {
+  try {
+    const { apiKey } = resolveElevenLabsApiKey(req.headers['x-elevenlabs-key']);
+    if (!apiKey) {
+      res.status(400).json({
+        error: 'SFX გენერაცია მოითხოვს ElevenLabs API გასაღების დაკავშირებას.',
+      });
+      return;
+    }
+
+    const prompt = String(req.body?.prompt || req.body?.text || '').trim().slice(0, 500);
+    const durationSeconds = Number(req.body?.durationSeconds ?? 4);
+    const promptInfluence = Number(req.body?.promptInfluence ?? 0.35);
+
+    if (!prompt) {
+      res.status(400).json({ error: 'გთხოვთ აღწეროთ სასურველი ხმის ეფექტი (SFX).' });
+      return;
+    }
+
+    const buf = await generateElevenLabsSfx({
+      apiKey,
+      text: prompt,
+      durationSeconds,
+      promptInfluence,
+    });
+
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(buf);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'SFX გენერაცია ვერ მოხერხდა.',
+    });
+  }
+});
+
+// 1b-analyze. Real FFmpeg Voice Sample Quality Check, Pitch/Timbre Extraction & Optional Denoise
+app.post(
+  '/api/voice-clone/analyze',
+  aiLimiter,
+  smallAudioUpload.single('sample'),
+  async (req, res) => {
+    const file = req.file;
+    const workDir = resolveSafeChildPath(JOBS_ROOT, 'uploads');
+    let cleanWavPath: string | undefined;
+
+    try {
+      if (!file) {
+        res.status(400).json({ error: 'გთხოვთ ატვირთოთ ან ჩაწეროთ აუდიო ნიმუში ანალიზისთვის.' });
+        return;
+      }
+
+      const wantDenoise =
+        req.body?.denoise !== 'false' && req.body?.denoise !== false;
+
+      const result = await analyzeAndDenoiseVoiceSample({
+        inputPath: file.path,
+        workDir,
+        denoise: wantDenoise,
+      });
+      cleanWavPath = result.cleanWavPath;
+
+      let denoisedWavBase64: string | undefined;
+      if (cleanWavPath && fs.existsSync(cleanWavPath)) {
+        const stat = fs.statSync(cleanWavPath);
+        // Keep inline base64 payload bounded (~8 MB raw WAV -> ~10.6 MB base64)
+        if (stat.size <= 8 * 1024 * 1024) {
+          denoisedWavBase64 = fs.readFileSync(cleanWavPath).toString('base64');
+        }
+      }
+
+      res.json({
+        ok: true,
+        report: result.report,
+        denoisedWavBase64,
+        denoisedMimeType: denoisedWavBase64 ? 'audio/wav' : undefined,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'აუდიო ნიმუშის ანალიზი ვერ მოხერხდა.',
+      });
+    } finally {
+      if (file) fs.rmSync(file.path, { force: true });
+      if (cleanWavPath) fs.rmSync(cleanWavPath, { force: true });
+    }
+  },
+);
+
+// 1b-xtts. Real Replicate XTTS-v2 Zero-Shot Voice Cloning Synthesis Proxy (17 languages; NOT ka)
+app.post(
+  '/api/voice-clone/xtts',
+  aiLimiter,
+  smallAudioUpload.single('speaker'),
+  async (req, res) => {
+    const file = req.file;
+    const workDir = resolveSafeChildPath(JOBS_ROOT, 'uploads');
+
+    try {
+      if (!file) {
+        res.status(400).json({ error: 'გთხოვთ მიუთითოთ ხმის ნიმუში (speaker).' });
+        return;
+      }
+
+      const text = String(req.body?.text || '').trim().slice(0, 600);
+      const language = String(req.body?.language || 'en').trim().toLowerCase();
+
+      const mp3Buf = await synthesizeReplicateXtts({
+        text,
+        language,
+        speakerAudioPath: file.path,
+        speakerMimeType: file.mimetype,
+        workDir,
+      });
+
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(mp3Buf);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Replicate XTTS-v2 სინთეზი ვერ მოხერხდა.',
+      });
+    } finally {
+      if (file) fs.rmSync(file.path, { force: true });
+    }
+  },
+);
+
+// 1b-chapters. Seamless FFmpeg Chapter Concatenation (from generated chapter jobIds)
+app.post('/api/chapters/merge', heavyJobLimiter, async (req, res) => {
+  try {
+    const body = (req.body || {}) as {
+      chapterJobIds?: unknown;
+      pauseBetweenSec?: number;
+      title?: string;
+    };
+    const rawIds = Array.isArray(body.chapterJobIds) ? body.chapterJobIds : [];
+    const safeIds = rawIds
+      .map((id) => String(id || '').trim())
+      .filter((id) => isSafeJobId(id))
+      .slice(0, 40);
+
+    if (safeIds.length === 0) {
+      res.status(400).json({ error: 'აირჩიეთ მინიმუმ 1 მზა თავი გასაერთიანებლად.' });
+      return;
+    }
+
+    const inputPaths: string[] = [];
+    for (const cid of safeIds) {
+      const chJob = getJob(cid);
+      const chDir = resolveSafeChildPath(JOBS_ROOT, cid);
+      const candidate =
+        chJob?.outputMixWavPath && fs.existsSync(chJob.outputMixWavPath)
+          ? chJob.outputMixWavPath
+          : chJob?.outputWavPath && fs.existsSync(chJob.outputWavPath)
+            ? chJob.outputWavPath
+            : chJob?.outputMp3Path && fs.existsSync(chJob.outputMp3Path)
+              ? chJob.outputMp3Path
+              : resolveSafeChildPath(chDir, 'georgian_only_synced.wav');
+      if (fs.existsSync(candidate)) {
+        inputPaths.push(candidate);
+      }
+    }
+
+    if (inputPaths.length === 0) {
+      res.status(404).json({ error: 'მითითებული თავების აუდიო ფაილები ვერ მოიძებნა.' });
+      return;
+    }
+
+    const title = String(body.title || 'აუდიოწიგნი — გაერთიანებული თავები').trim().slice(0, 120);
+    const mergedJob = createJob(title, 'ka');
+    mergedJob.isAudioOnly = true;
+
+    const outWavPath = resolveSafeChildPath(mergedJob.dir, 'dubbed_mix_master.wav');
+    const outMp3Path = resolveSafeChildPath(mergedJob.dir, 'dubbed_mix_master.mp3');
+    const result = await concatChaptersAudio({
+      inputPaths,
+      pauseBetweenSec: Number(body.pauseBetweenSec ?? 1.2),
+      workDir: mergedJob.dir,
+      outputWavPath: outWavPath,
+      outputMp3Path: outMp3Path,
+    });
+
+    mergedJob.outputMixWavPath = outWavPath;
+    mergedJob.outputMixMp3Path = outMp3Path;
+    mergedJob.outputWavPath = outWavPath;
+    mergedJob.outputMp3Path = outMp3Path;
+    mergedJob.duration = result.durationSec;
+    mergedJob.status = 'completed';
+    mergedJob.progress = 100;
+    mergedJob.renderCompletedAt = Date.now();
+    addJobLog(mergedJob, `გაერთიანებულია ${result.chapterCount} თავი (${result.durationSec.toFixed(1)} წმ).`);
+
+    res.json({
+      ok: true,
+      jobId: mergedJob.id,
+      durationSec: result.durationSec,
+      chapterCount: result.chapterCount,
+      mp3Url: `/api/file/${mergedJob.id}/mix_mp3`,
+      wavUrl: `/api/file/${mergedJob.id}/mix_wav`,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'თავების გაერთიანება ვერ მოხერხდა.',
     });
   }
 });
@@ -310,30 +636,50 @@ app.post('/api/fit-segments-duration', aiLimiter, async (req, res) => {
   }
 });
 
-// 2. Instant Multi-Language Voice Audition Preview (with full Character Voice Formant/EQ DSP)
+// 2. Instant Multi-Language Voice Audition Preview (with full Character / Custom Voice Formant & EQ DSP)
 app.post('/api/tts-preview', previewLimiter, async (req, res) => {
-  const { text, ttsEngine, voice, rate, pitch, voiceProfile, targetLang, elevenLabs } = req.body as {
+  const {
+    text,
+    ttsEngine,
+    voice,
+    rate,
+    pitch,
+    voiceProfile,
+    customVoiceProfile,
+    emotion,
+    targetLang,
+    elevenLabs,
+    glossaryRules,
+  } = req.body as {
     text?: string;
     ttsEngine?: TtsEngine;
     voice?: string;
     rate?: number;
     pitch?: number;
     voiceProfile?: VoiceProfileId;
+    customVoiceProfile?: VoiceAcousticProfile;
+    emotion?: SegmentEmotion;
     targetLang?: TargetLanguageCode;
     elevenLabs?: Partial<ElevenLabsChannelSettings>;
+    glossaryRules?: GlossaryRule[];
   };
 
-  const cleanText = String(text || '').trim().slice(0, 600);
-  if (!cleanText) {
+  const rawCleanText = String(text || '').trim().slice(0, 600);
+  if (!rawCleanText) {
     res.status(400).json({ error: 'გთხოვთ მიუთითოთ ტექსტი ხმის შესამოწმებლად.' });
     return;
   }
+  const cleanText = applyGlossaryToText(rawCleanText, sanitizeGlossaryRules(glossaryRules)).text;
 
   const engine: TtsEngine =
     ttsEngine === 'gtts' || ttsEngine === 'gemini' || ttsEngine === 'elevenlabs' || ttsEngine === 'edge'
       ? ttsEngine
       : 'edge';
   const safeTargetLang: TargetLanguageCode = isValidTargetLanguage(targetLang) ? targetLang : 'ka';
+  const safeCustomProfile = sanitizeCustomVoiceProfile(customVoiceProfile);
+  const emotionSpec = getEmotionSpec(emotion);
+  const effectiveRate = Math.max(-25, Math.min(30, (Number(rate) || 0) + (engine === 'elevenlabs' ? 0 : emotionSpec.rateDelta)));
+  const effectivePitch = Math.max(-22, Math.min(22, (Number(pitch) || 0) + (engine === 'elevenlabs' ? 0 : emotionSpec.pitchDelta)));
 
   const { apiKey: elevenLabsApiKey } = resolveElevenLabsApiKey(req.headers['x-elevenlabs-key']);
   if (engine === 'elevenlabs' && !elevenLabsApiKey) {
@@ -347,6 +693,7 @@ app.post('/api/tts-preview', previewLimiter, async (req, res) => {
   const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const rawMp3 = resolveSafeChildPath(previewDir, `preview_raw_${stamp}.mp3`);
   const shapedMp3 = resolveSafeChildPath(previewDir, `preview_dsp_${stamp}.mp3`);
+  const finalMp3 = resolveSafeChildPath(previewDir, `preview_emo_${stamp}.mp3`);
 
   try {
     await synthesizeWithFallback({
@@ -355,17 +702,28 @@ app.post('/api/tts-preview', previewLimiter, async (req, res) => {
       workDir: previewDir,
       ttsEngine: engine,
       voice: String(voice || 'ka-GE-GiorgiNeural'),
-      rate: Number(rate) || 0,
-      pitch: Number(pitch) || 0,
+      rate: effectiveRate,
+      pitch: effectivePitch,
       targetLang: safeTargetLang,
       elevenLabsApiKey,
       elevenLabsSettings: elevenLabs,
     });
 
     // Keep real ElevenLabs studio/cloned voices pure (skip synthetic character formant shifting)
-    await applyVoiceProfileToMp3(rawMp3, shapedMp3, engine === 'elevenlabs' ? undefined : voiceProfile);
+    await applyVoiceProfileToMp3(
+      rawMp3,
+      shapedMp3,
+      engine === 'elevenlabs' ? undefined : voiceProfile,
+      engine === 'elevenlabs' ? undefined : safeCustomProfile,
+    );
 
-    const audioBuf = fs.readFileSync(shapedMp3);
+    if (engine !== 'elevenlabs' && emotion && emotion !== 'neutral') {
+      await applyEmotionToMp3(shapedMp3, finalMp3, emotion);
+    } else {
+      fs.copyFileSync(shapedMp3, finalMp3);
+    }
+
+    const audioBuf = fs.readFileSync(finalMp3);
     res.setHeader('Content-Type', 'audio/mpeg');
     res.setHeader('Cache-Control', 'no-store');
     res.send(audioBuf);
@@ -376,6 +734,7 @@ app.post('/api/tts-preview', previewLimiter, async (req, res) => {
   } finally {
     fs.rmSync(rawMp3, { force: true });
     fs.rmSync(shapedMp3, { force: true });
+    fs.rmSync(finalMp3, { force: true });
   }
 });
 
@@ -391,10 +750,11 @@ app.post('/api/audio-from-json', heavyJobLimiter, (req, res) => {
   const body = (req.body || {}) as Partial<AudioFromJsonRequest>;
   const hasSegments = Array.isArray(body.segments) && body.segments.length > 0;
   const hasJson = typeof body.segmentsJson === 'string' && body.segmentsJson.trim().length > 0;
+  const hasRawText = typeof body.rawText === 'string' && body.rawText.trim().length > 0;
 
-  if (!hasSegments && !hasJson) {
+  if (!hasSegments && !hasJson && !hasRawText) {
     res.status(400).json({
-      error: 'ჩასვით მზა JSON ტექსტი ან ატვირთეთ .json ფაილი უფასო აუდიოს დასაგენერირებლად.',
+      error: 'ჩასვით ტექსტი ან JSON, ან ატვირთეთ .txt / .json ფაილი აუდიოს დასაგენერირებლად.',
     });
     return;
   }
@@ -434,21 +794,62 @@ app.post('/api/audio-from-json', heavyJobLimiter, (req, res) => {
   const timingMode: AudioTimingMode =
     body.timingMode === 'timecoded' ? 'timecoded' : 'sequential';
 
+  const inputFormat =
+    body.inputFormat === 'plain_text' || body.inputFormat === 'json' ? body.inputFormat : 'auto';
+
+  const masteringPreset =
+    body.masteringPreset === 'reels_punch' ||
+    body.masteringPreset === 'podcast_warm' ||
+    body.masteringPreset === 'raw_none' ||
+    body.masteringPreset === 'broadcast_14'
+      ? body.masteringPreset
+      : 'broadcast_14';
+
   const safeTargetLang: TargetLanguageCode = isValidTargetLanguage(body.targetLang)
     ? body.targetLang
     : 'ka';
 
-  const title = String(body.title || 'JSON აუდიო').trim().slice(0, 120);
+  const title = String(body.title || 'ტექსტი / JSON აუდიო').trim().slice(0, 120);
   const job = createJob(title, safeTargetLang);
   job.isAudioOnly = true;
+
+  // Optional chunked background music track
+  const bgUploadId = typeof body.bgAudioUploadId === 'string' ? body.bgAudioUploadId.trim() : '';
+  if (bgUploadId) {
+    try {
+      const consumed = consumeCompletedChunkedUpload(bgUploadId, 'bg_audio');
+      const ext = consumed.ext || '.mp3';
+      const dest = resolveSafeChildPath(job.dir, `custom_bg_audio${ext}`);
+      fs.renameSync(consumed.path, dest);
+      job.customBgPath = dest;
+      job.customBgName = consumed.filename;
+      addJobLog(job, `დამატებულია ფონური მუსიკა: ${consumed.filename}`);
+    } catch (err) {
+      res.status(400).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'ატვირთული ფონური მუსიკა ვერ მოიძებნა. გთხოვთ სცადოთ თავიდან.',
+      });
+      return;
+    }
+  }
+
+  const parsedMusicVol = Number(body.musicVolume);
+  const safeMusicVolume = Number.isFinite(parsedMusicVol)
+    ? Math.max(0.02, Math.min(1.0, parsedMusicVol))
+    : 0.2;
 
   const audioReq: AudioFromJsonRequest = {
     segments: hasSegments ? body.segments : undefined,
     segmentsJson: hasJson ? body.segmentsJson : undefined,
+    inputFormat,
+    rawText: hasRawText ? body.rawText : undefined,
     timingMode,
-    pauseBetweenMs: Number(body.pauseBetweenMs ?? 400),
+    pauseBetweenMs: Math.max(150, Math.min(2500, Number(body.pauseBetweenMs ?? 400))),
     maxAtempo: Number(body.maxAtempo ?? 1.3),
     minGap: Number(body.minGap ?? 0.08),
+    trimInternalPauses: Boolean(body.trimInternalPauses),
     speakerChannels,
     elevenLabs: body.elevenLabs,
     ttsEngine,
@@ -457,6 +858,9 @@ app.post('/api/audio-from-json', heavyJobLimiter, (req, res) => {
     pitch: Number(body.pitch) || 0,
     title,
     targetLang: safeTargetLang,
+    musicVolume: safeMusicVolume,
+    masteringPreset,
+    glossaryRules: sanitizeGlossaryRules(body.glossaryRules),
   };
 
   void runAudioOnlyPipeline(job, audioReq, elevenLabsApiKey || undefined);
@@ -517,7 +921,81 @@ app.post('/api/channel-inspect', aiLimiter, async (req, res) => {
   }
 });
 
-// 3. Prepare Job (Video Download / Upload + JSON Parse OR Gemini AI Auto-Translate)
+// 2b. Chunked Upload Endpoints (bypasses Cloud Run 32 MiB HTTP/1.1 request body limit up to 500 MiB)
+app.post('/api/upload/init', uploadChunkLimiter, (req, res) => {
+  try {
+    const body = (req.body || {}) as {
+      filename?: string;
+      mimeType?: string;
+      totalSize?: number;
+      chunkSize?: number;
+      kind?: string;
+    };
+    const kind: ChunkedUploadKind =
+      body.kind === 'bg_audio'
+        ? 'bg_audio'
+        : body.kind === 'audio_source'
+          ? 'audio_source'
+          : 'video';
+    const session = createChunkedUploadSession({
+      filename: String(
+        body.filename || (kind === 'bg_audio' || kind === 'audio_source' ? 'audio.mp3' : 'video.mp4'),
+      ),
+      mimeType: typeof body.mimeType === 'string' ? body.mimeType : undefined,
+      totalSize: Number(body.totalSize),
+      chunkSize: body.chunkSize !== undefined ? Number(body.chunkSize) : undefined,
+      kind,
+    });
+    res.json({ ok: true, ...session });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'ატვირთვის ინიციალიზაცია ვერ მოხერხდა.',
+    });
+  }
+});
+
+app.put(
+  '/api/upload/:uploadId/chunk',
+  uploadChunkLimiter,
+  express.raw({ type: ['application/octet-stream', '*/*'], limit: '16mb' }),
+  (req, res) => {
+    try {
+      const uploadId = String(req.params.uploadId || '');
+      const indexParam = req.query.index ?? req.headers['x-chunk-index'];
+      const chunkIndex = Number(Array.isArray(indexParam) ? indexParam[0] : indexParam);
+      if (!Buffer.isBuffer(req.body)) {
+        res.status(400).json({ error: 'არასწორი ნაწილის ფორმატი (მოსალოდნელია ბინარული ნაკადი).' });
+        return;
+      }
+      const result = writeChunkPart(uploadId, chunkIndex, req.body);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'ფაილის ნაწილის შენახვა ვერ მოხერხდა.',
+      });
+    }
+  },
+);
+
+app.post('/api/upload/:uploadId/complete', uploadChunkLimiter, async (req, res) => {
+  try {
+    const uploadId = String(req.params.uploadId || '');
+    const result = await finalizeChunkedUpload(uploadId);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'ატვირთული ფაილის აწყობა ვერ მოხერხდა.',
+    });
+  }
+});
+
+app.delete('/api/upload/:uploadId', uploadChunkLimiter, (req, res) => {
+  const uploadId = String(req.params.uploadId || '');
+  const removed = abortChunkedUpload(uploadId);
+  res.json({ ok: true, removed });
+});
+
+// 3. Prepare Job (Video Download / Upload / Chunked UploadId + JSON Parse OR Gemini AI Auto-Translate)
 app.post(
   '/api/prepare',
   heavyJobLimiter,
@@ -532,17 +1010,23 @@ app.post(
     const cookiesFile = files.cookies?.[0];
     const segmentsFile = files.segmentsFile?.[0];
 
-    if (countActiveJobs() >= MAX_ACTIVE_JOBS) {
+    const body = (req.body || {}) as Record<string, string | undefined>;
+    const videoUploadId = body.videoUploadId?.trim() || '';
+
+    const cleanupFiles = () => {
       if (videoFile) fs.rmSync(videoFile.path, { force: true });
       if (cookiesFile) fs.rmSync(cookiesFile.path, { force: true });
       if (segmentsFile) fs.rmSync(segmentsFile.path, { force: true });
+    };
+
+    if (countActiveJobs() >= MAX_ACTIVE_JOBS) {
+      cleanupFiles();
       res.status(429).json({
         error: 'სერვერზე ამჟამად მაქსიმალური დავალებები სრულდება. გთხოვთ სცადოთ რამდენიმე წამში.',
       });
       return;
     }
 
-    const body = (req.body || {}) as Record<string, string | undefined>;
     const url = body.url?.trim() || '';
     const mode: PrepareMode = body.mode === 'ai_auto' ? 'ai_auto' : 'json_direct';
     const sourceLang = body.sourceLang?.trim() || 'auto';
@@ -560,7 +1044,7 @@ app.post(
       }
     }
 
-    if (!videoFile && !url) {
+    if (!videoFile && !videoUploadId && !url) {
       if (cookiesFile) fs.rmSync(cookiesFile.path, { force: true });
       res.status(400).json({
         error: 'გთხოვთ მიუთითოთ ვიდეოს ბმული ან ატვირთოთ ლოკალური ვიდეო ფაილი.',
@@ -587,14 +1071,41 @@ app.post(
       return;
     }
 
-    const sourceName = videoFile?.originalname || url;
+    let uploadedVideoPath = videoFile?.path;
+    let uploadedVideoExt = videoFile ? path.extname(videoFile.originalname) || '.mp4' : undefined;
+    let sourceName = videoFile?.originalname || url;
+    let forceAudioOnly = body.audioOnly === 'true' || body.audioOnly === '1';
+
+    if (!uploadedVideoPath && videoUploadId) {
+      try {
+        const consumed = consumeCompletedChunkedUpload(videoUploadId, ['video', 'audio_source']);
+        uploadedVideoPath = consumed.path;
+        uploadedVideoExt = consumed.ext;
+        sourceName = consumed.filename;
+        if (consumed.kind === 'audio_source') {
+          forceAudioOnly = true;
+        }
+      } catch (err) {
+        if (cookiesFile) fs.rmSync(cookiesFile.path, { force: true });
+        res.status(400).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'ატვირთული ფაილი ვერ მოიძებნა. გთხოვთ სცადოთ ხელახლა.',
+        });
+        return;
+      }
+    }
+
     const job = createJob(sourceName, targetLang);
-    const uploadedVideoExt = videoFile ? path.extname(videoFile.originalname) || '.mp4' : undefined;
+    if (forceAudioOnly) {
+      job.isAudioOnly = true;
+    }
 
     // Launch background pipeline without blocking the HTTP response
     void runPreparePipeline(job, {
       url: url || undefined,
-      uploadedVideoPath: videoFile?.path,
+      uploadedVideoPath,
       uploadedVideoExt,
       cookiesPath: cookiesFile?.path,
       mode,
@@ -602,16 +1113,19 @@ app.post(
       sourceLang,
       targetLang,
       model,
+      forceAudioOnly,
     });
 
     res.json({ jobId: job.id, status: job.status });
   },
 );
 
-// 4. Optional Clean Instrumental / Background Music Upload (Mode 3)
+// 4. Optional Clean Instrumental / Background Music Upload (Mode 3) — supports direct multipart OR chunked bgUploadId
 app.post('/api/upload-bg/:jobId', upload.single('bgAudio'), (req, res) => {
   const jobId = String(req.params.jobId || '');
   const file = req.file;
+  const body = (req.body || {}) as Record<string, string | undefined>;
+  const bgUploadId = body.bgUploadId?.trim() || '';
 
   if (!isSafeJobId(jobId)) {
     if (file) fs.rmSync(file.path, { force: true });
@@ -626,18 +1140,40 @@ app.post('/api/upload-bg/:jobId', upload.single('bgAudio'), (req, res) => {
     return;
   }
 
-  if (!file) {
+  let srcPath: string | undefined;
+  let originalName = '';
+  let ext = '.mp3';
+
+  if (file) {
+    srcPath = file.path;
+    originalName = file.originalname;
+    ext = (path.extname(file.originalname) || '.mp3').replace(/[^a-z0-9.]/gi, '') || '.mp3';
+  } else if (bgUploadId) {
+    try {
+      const consumed = consumeCompletedChunkedUpload(bgUploadId, 'bg_audio');
+      srcPath = consumed.path;
+      originalName = consumed.filename;
+      ext = consumed.ext || '.mp3';
+    } catch (err) {
+      res.status(400).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'ატვირთული ფონური აუდიო ვერ მოიძებნა. სცადეთ თავიდან.',
+      });
+      return;
+    }
+  } else {
     res.status(400).json({ error: 'გთხოვთ აირჩიოთ ფონური ინსტრუმენტალის აუდიო ფაილი.' });
     return;
   }
 
-  const ext = (path.extname(file.originalname) || '.mp3').replace(/[^a-z0-9.]/gi, '') || '.mp3';
   const dest = resolveSafeChildPath(job.dir, `custom_bg_audio${ext}`);
-  fs.renameSync(file.path, dest);
+  fs.renameSync(srcPath, dest);
 
   job.customBgPath = dest;
-  job.customBgName = file.originalname;
-  addJobLog(job, `ატვირთულია სუფთა ფონური ტრეკი: ${file.originalname}`);
+  job.customBgName = originalName;
+  addJobLog(job, `ატვირთულია სუფთა ფონური ტრეკი: ${originalName}`);
 
   res.json({
     ok: true,
@@ -736,8 +1272,33 @@ app.post('/api/render', heavyJobLimiter, (req, res) => {
         ? body.aiFitMeasureMode
         : 'edge_tts',
     embedSubtitles: Boolean(body.embedSubtitles ?? true),
+    audioOnly: Boolean(body.audioOnly || job.isAudioOnly),
+    audioFlowMode:
+      body.audioFlowMode === 'cap_pauses' ||
+      body.audioFlowMode === 'continuous' ||
+      body.audioFlowMode === 'original'
+        ? body.audioFlowMode
+        : undefined,
+    maxPauseSec:
+      body.maxPauseSec !== undefined && Number.isFinite(Number(body.maxPauseSec))
+        ? Math.max(0.15, Math.min(3.0, Number(body.maxPauseSec)))
+        : undefined,
+    trimInternalPauses:
+      typeof body.trimInternalPauses === 'boolean' ? body.trimInternalPauses : undefined,
+    masteringPreset: ((): MasteringPresetId => {
+      const m = body.masteringPreset;
+      if (m === 'reels_punch' || m === 'podcast_warm' || m === 'raw_none' || m === 'broadcast_14') {
+        return m;
+      }
+      return 'broadcast_14';
+    })(),
     targetLang: isValidTargetLanguage(body.targetLang) ? body.targetLang : job.targetLang || 'ka',
+    glossaryRules: sanitizeGlossaryRules(body.glossaryRules),
   };
+
+  if (renderReq.audioOnly) {
+    job.isAudioOnly = true;
+  }
 
   void runRenderPipeline(job, renderReq, elevenLabsApiKey || undefined);
   res.json({ ok: true, jobId: job.id, status: 'rendering' });
@@ -851,6 +1412,21 @@ app.get('/api/file/:jobId/:kind', async (req, res) => {
         downloadName = `dubsync_${langTag}_synced.wav`;
         contentType = 'audio/wav';
         break;
+      case 'mix_mp3':
+        filePath = job?.outputMixMp3Path || resolveSafeChildPath(jobDir, 'dubbed_mix_master.mp3');
+        downloadName = `dubsync_${langTag}_dubbed_master.mp3`;
+        contentType = 'audio/mpeg';
+        break;
+      case 'mix_wav':
+        filePath = job?.outputMixWavPath || resolveSafeChildPath(jobDir, 'dubbed_mix_master.wav');
+        downloadName = `dubsync_${langTag}_dubbed_master.wav`;
+        contentType = 'audio/wav';
+        break;
+      case 'original_audio':
+        filePath = job?.originalAudioPath || resolveSafeChildPath(jobDir, 'original_audio.mp3');
+        downloadName = 'original_audio.mp3';
+        contentType = 'audio/mpeg';
+        break;
       case 'bg_mp3':
         filePath = job?.outputBgMp3Path || resolveSafeChildPath(jobDir, 'bg_music_extracted.mp3');
         downloadName = 'bg_music_extracted.mp3';
@@ -865,6 +1441,57 @@ app.get('/api/file/:jobId/:kind', async (req, res) => {
         filePath = job?.outputVttPath || resolveSafeChildPath(jobDir, 'georgian_dub_actual.vtt');
         downloadName = `dubsync_${langTag}_subtitles.vtt`;
         contentType = 'text/vtt; charset=utf-8';
+        break;
+      case 'mp4_burned': {
+        const cleanMp4 = job?.outputMp4Path || resolveSafeChildPath(jobDir, 'dubbed_ka.mp4');
+        const srtFile = job?.outputSrtPath || resolveSafeChildPath(jobDir, 'georgian_dub_actual.srt');
+        if (!fs.existsSync(cleanMp4)) {
+          res.status(404).json({ error: 'ვიდეო ფაილი ვერ მოიძებნა.' });
+          return;
+        }
+        const rawSize = String(req.query.size || 'medium');
+        const rawPos = String(req.query.pos || 'bottom');
+        const rawStyle = String(req.query.style || 'outline');
+        const size: SubtitleBurnSize =
+          rawSize === 'small' || rawSize === 'large' ? rawSize : 'medium';
+        const position: SubtitleBurnPosition =
+          rawPos === 'top' || rawPos === 'middle' ? rawPos : 'bottom';
+        const style: SubtitleBurnStyle = rawStyle === 'box' ? 'box' : 'outline';
+
+        const segRows =
+          job?.placedSegments && job.placedSegments.length > 0
+            ? job.placedSegments.map((p) => ({
+                id: p.id,
+                start: p.actual_start,
+                end: p.actual_end,
+                text: p.text,
+              }))
+            : [];
+
+        if (segRows.length === 0) {
+          res.status(404).json({ error: 'სუბტიტრების სეგმენტები ვერ მოიძებნა — თავიდან გაუშვით რენდერი.' });
+          return;
+        }
+
+        const burnedMp4 = resolveSafeChildPath(
+          jobDir,
+          `dubbed_ka_burned_${size}_${position}_${style}.mp4`,
+        );
+        filePath = await burnSubtitlesIntoMp4({
+          sourceMp4Path: cleanMp4,
+          segments: segRows,
+          styleOpts: { size, position, style },
+          outputMp4Path: burnedMp4,
+          srtMtimeRefPath: srtFile,
+        });
+        downloadName = `dubbed_${langTag}_burned.mp4`;
+        contentType = 'video/mp4';
+        break;
+      }
+      case 'ass':
+        filePath = job?.outputAssPath || resolveSafeChildPath(jobDir, 'georgian_dub_actual.ass');
+        downloadName = `dubsync_${langTag}_subtitles.ass`;
+        contentType = 'text/plain; charset=utf-8';
         break;
       case 'json':
         filePath = job?.outputJsonPath || resolveSafeChildPath(jobDir, 'georgian_sync_actual.json');
@@ -1057,6 +1684,373 @@ app.get('/api/file/:jobId/:kind', async (req, res) => {
   }
 });
 
+// =============================================================================
+// Growth Suite Endpoints
+// =============================================================================
+
+// G1. 2-Speaker Georgian Podcast Dialogue Generator (Gemini Helium)
+app.post('/api/podcast/generate', aiLimiter, async (req, res) => {
+  try {
+    const body = (req.body || {}) as {
+      topic?: string;
+      style?: 'conversation' | 'debate' | 'interview' | 'explainer';
+      targetMinutes?: number;
+      hostAName?: string;
+      hostBName?: string;
+      targetLang?: TargetLanguageCode;
+    };
+    const style =
+      body.style === 'debate' || body.style === 'interview' || body.style === 'explainer'
+        ? body.style
+        : 'conversation';
+    const lines = await generatePodcastDialogueWithGemini({
+      topic: String(body.topic || ''),
+      style,
+      targetMinutes: Number(body.targetMinutes) || 2,
+      hostAName: body.hostAName,
+      hostBName: body.hostBName,
+      targetLang: isValidTargetLanguage(body.targetLang) ? body.targetLang : 'ka',
+    });
+    res.json({ ok: true, lines });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'პოდკასტის გენერაცია ვერ მოხერხდა.',
+    });
+  }
+});
+
+// G2. YouTube / TikTok / Reels Growth Pack Generator (Gemini Helium)
+app.post('/api/youtube-pack/generate', aiLimiter, async (req, res) => {
+  try {
+    const body = (req.body || {}) as {
+      title?: string;
+      segments?: Array<{ start?: number; end?: number; text?: string }>;
+      targetLang?: TargetLanguageCode;
+    };
+    const segs = Array.isArray(body.segments)
+      ? body.segments.map((s) => ({
+          start: Number(s?.start) || 0,
+          end: Number(s?.end) || 0,
+          text: String(s?.text || ''),
+        }))
+      : [];
+    const pack = await generateYouTubePackWithGemini({
+      title: String(body.title || 'DubSync პროექტი'),
+      segments: segs,
+      targetLang: isValidTargetLanguage(body.targetLang) ? body.targetLang : 'ka',
+    });
+    res.json({ ok: true, pack });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'YouTube პაკეტის გენერაცია ვერ მოხერხდა.',
+    });
+  }
+});
+
+// G3. Smart Georgian TTS Reading Normalizer (deterministic + optional Gemini AI polish)
+app.post('/api/normalize/georgian', aiLimiter, async (req, res) => {
+  try {
+    const body = (req.body || {}) as {
+      items?: Array<{ id: number; text: string }>;
+      useAi?: boolean;
+    };
+    const items = Array.isArray(body.items) ? body.items.slice(0, 120) : [];
+    if (items.length === 0) {
+      res.status(400).json({ error: 'ტექსტის სია ცარიელია.' });
+      return;
+    }
+
+    if (body.useAi) {
+      const polished = await polishGeorgianTtsTextWithGemini(items);
+      res.json({ ok: true, items: polished, mode: 'ai' });
+      return;
+    }
+
+    const out = items.map((it) => {
+      const result = normalizeGeorgianForTts(String(it.text || ''));
+      return {
+        id: Number(it.id),
+        tts_text: result.text,
+        changesCount: result.changesCount,
+        changedItems: result.changedItems,
+      };
+    });
+    res.json({ ok: true, items: out, mode: 'deterministic' });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'ქართული ნორმალიზაცია ვერ მოხერხდა.',
+    });
+  }
+});
+
+const VALID_MUSIC_TRACKS = new Set<StudioMusicTrackId>([
+  'warm_pad',
+  'cinematic_doc',
+  'lofi_pulse',
+  'news_bed',
+  'soft_piano_drone',
+]);
+
+// G4. Procedural Studio Background Music Bed Preview
+app.post('/api/music/preview', previewLimiter, async (req, res) => {
+  const rawTrack = String(req.body?.trackId || 'warm_pad') as StudioMusicTrackId;
+  const trackId: StudioMusicTrackId = VALID_MUSIC_TRACKS.has(rawTrack) ? rawTrack : 'warm_pad';
+  const durationSec = Math.max(6, Math.min(30, Number(req.body?.durationSec) || 12));
+  const outDir = resolveSafeChildPath(JOBS_ROOT, 'uploads');
+  const outPath = resolveSafeChildPath(outDir, `music_${trackId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.mp3`);
+  try {
+    await synthesizeStudioMusicTrack(trackId, durationSec, outPath, 'mp3');
+    const bytes = fs.readFileSync(outPath);
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(bytes);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'ფონური მუსიკის გენერაცია ვერ მოხერხდა.',
+    });
+  } finally {
+    fs.rmSync(outPath, { force: true });
+  }
+});
+
+// G5. Auto-Ducking Background Music Mixer (sidechaincompress)
+app.post(
+  '/api/music/mix',
+  heavyJobLimiter,
+  smallAudioUpload.fields([
+    { name: 'voiceFile', maxCount: 1 },
+    { name: 'musicFile', maxCount: 1 },
+  ]),
+  async (req, res) => {
+    const files = (req.files || {}) as Record<string, Express.Multer.File[]>;
+    const uploadedVoice = files.voiceFile?.[0];
+    const uploadedMusic = files.musicFile?.[0];
+    const outDir = resolveSafeChildPath(JOBS_ROOT, 'uploads');
+    const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const genMusicPath = resolveSafeChildPath(outDir, `duck_bg_${stamp}.wav`);
+    const outMp3 = resolveSafeChildPath(outDir, `duck_mix_${stamp}.mp3`);
+
+    try {
+      let voicePath = uploadedVoice?.path || '';
+      const jobId = String(req.body?.jobId || '').trim();
+      if (!voicePath && jobId && isSafeJobId(jobId)) {
+        const job = getJob(jobId);
+        if (job?.finalMp3Path && fs.existsSync(job.finalMp3Path)) {
+          voicePath = job.finalMp3Path;
+        }
+      }
+      if (!voicePath || !fs.existsSync(voicePath)) {
+        res.status(400).json({ error: 'გთხოვთ აირჩიოთ გახმოვანებული პროექტი ან ატვირთოთ ხმის ფაილი.' });
+        return;
+      }
+
+      let musicPath = uploadedMusic?.path || '';
+      if (!musicPath) {
+        const rawTrack = String(req.body?.trackId || 'warm_pad') as StudioMusicTrackId;
+        const trackId: StudioMusicTrackId = VALID_MUSIC_TRACKS.has(rawTrack) ? rawTrack : 'warm_pad';
+        await synthesizeStudioMusicTrack(trackId, 24, genMusicPath, 'wav');
+        musicPath = genMusicPath;
+      }
+
+      const musicVolume = Math.max(0.05, Math.min(0.95, Number(req.body?.musicVolume) || 0.24));
+      const duckAmount = Math.max(0.1, Math.min(1.0, Number(req.body?.duckAmount) || 0.65));
+
+      await mixVoiceWithAutoDucking({
+        voicePath,
+        musicPath,
+        musicVolume,
+        duckAmount,
+        outputMp3Path: outMp3,
+      });
+
+      const bytes = fs.readFileSync(outMp3);
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Content-Disposition', 'attachment; filename="dubsync_autoduck_mix.mp3"');
+      res.send(bytes);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'ავტო-დაქინგის მიქსირება ვერ მოხერხდა.',
+      });
+    } finally {
+      if (uploadedVoice) fs.rmSync(uploadedVoice.path, { force: true });
+      if (uploadedMusic) fs.rmSync(uploadedMusic.path, { force: true });
+      fs.rmSync(genMusicPath, { force: true });
+      fs.rmSync(outMp3, { force: true });
+    }
+  },
+);
+
+// G6. Vertical 9:16 Reels / Shorts / TikTok Export with Animated Karaoke ASS Subtitles
+app.post('/api/shorts/export', heavyJobLimiter, async (req, res) => {
+  const body = (req.body || {}) as {
+    jobId?: string;
+    startSec?: number;
+    endSec?: number;
+    styleId?: ShortsStyleId;
+    layoutMode?: 'blur_fill' | 'center_crop';
+    segments?: Array<{ start?: number; end?: number; text?: string }>;
+  };
+
+  const jobId = String(body.jobId || '').trim();
+  if (!jobId || !isSafeJobId(jobId)) {
+    res.status(400).json({ error: 'გთხოვთ ჯერ დაასრულოთ ვიდეოს დუბლირება სტუდიაში.' });
+    return;
+  }
+  const job = getJob(jobId);
+  if (!job) {
+    res.status(404).json({ error: 'პროექტი ვერ მოიძებნა.' });
+    return;
+  }
+  const sourceMp4 =
+    (job.finalMp4Path && fs.existsSync(job.finalMp4Path) && job.finalMp4Path) ||
+    (job.sourcePath && fs.existsSync(job.sourcePath) && !job.isAudioOnly && job.sourcePath) ||
+    '';
+  if (!sourceMp4) {
+    res.status(400).json({ error: '9:16 ექსპორტისთვის საჭიროა დამუშავებული ვიდეო ფაილი (MP4).' });
+    return;
+  }
+
+  const startSec = Math.max(0, Number(body.startSec) || 0);
+  const maxDur = Math.max(2, job.duration || 60);
+  const endSec = Math.min(maxDur, Math.max(startSec + 1, Number(body.endSec) || Math.min(maxDur, startSec + 30)));
+  const styleId: ShortsStyleId =
+    body.styleId === 'clean_minimal' || body.styleId === 'cinema_box' ? body.styleId : 'hormozi_gold';
+  const layoutMode: 'blur_fill' | 'center_crop' =
+    body.layoutMode === 'center_crop' ? 'center_crop' : 'blur_fill';
+  const segs = (Array.isArray(body.segments) && body.segments.length > 0 ? body.segments : job.segments).map((s) => ({
+    start: Number(s?.start) || 0,
+    end: Number(s?.end) || 0,
+    text: String(s?.text || ''),
+  }));
+
+  const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const outMp4 = resolveSafeChildPath(job.dir, `short_9x16_${stamp}.mp4`);
+  const outAss = resolveSafeChildPath(job.dir, `short_9x16_${stamp}.ass`);
+
+  try {
+    await exportVerticalShortMp4({
+      sourceMp4Path: sourceMp4,
+      startSec,
+      endSec,
+      segments: segs,
+      styleId,
+      layoutMode,
+      outputMp4Path: outMp4,
+      outputAssPath: outAss,
+    });
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Content-Disposition', `attachment; filename="dubsync_short_${styleId}.mp4"`);
+    res.sendFile(outMp4, () => {
+      fs.rmSync(outMp4, { force: true });
+      fs.rmSync(outAss, { force: true });
+    });
+  } catch (err) {
+    fs.rmSync(outMp4, { force: true });
+    fs.rmSync(outAss, { force: true });
+    res.status(500).json({
+      error: err instanceof Error ? err.message : '9:16 ვიდეოს ექსპორტი ვერ მოხერხდა.',
+    });
+  }
+});
+
+// G7. Before / After Share Page & Timestamped Client Review Links
+app.post('/api/share/create', previewLimiter, (req, res) => {
+  try {
+    const body = (req.body || {}) as {
+      jobId?: string;
+      title?: string;
+      mode?: 'share' | 'review';
+    };
+    const jobId = String(body.jobId || '').trim();
+    if (!jobId || !isSafeJobId(jobId)) {
+      res.status(400).json({ error: 'გთხოვთ ჯერ დაასრულოთ პროექტის რენდერი გაზიარებისთვის.' });
+      return;
+    }
+    const job = getJob(jobId);
+    if (!job) {
+      res.status(404).json({ error: 'პროექტი ვერ მოიძებნა.' });
+      return;
+    }
+    const pkg = createSharePackage({
+      jobId: job.id,
+      title: body.title || job.sourceName || 'DubSync პროექტი',
+      durationSec: job.duration,
+      hasMp4: Boolean(job.finalMp4Path && fs.existsSync(job.finalMp4Path)),
+      hasMp3: Boolean(job.finalMp3Path && fs.existsSync(job.finalMp3Path)),
+      hasMixMp3: Boolean(job.finalMixMp3Path && fs.existsSync(job.finalMixMp3Path)),
+      hasOriginalAudio: Boolean(job.originalAudioPath && fs.existsSync(job.originalAudioPath)),
+      segments: (job.segments || []).map((s) => ({
+        id: s.id,
+        start: s.start,
+        end: s.end,
+        text: s.text,
+      })),
+      mode: body.mode === 'review' ? 'review' : 'share',
+    });
+    res.json({ ok: true, pkg });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'გაზიარების ბმულის შექმნა ვერ მოხერხდა.',
+    });
+  }
+});
+
+app.get('/api/share/:token', (req, res) => {
+  const pkg = getSharePackage(String(req.params.token || ''));
+  if (!pkg) {
+    res.status(404).json({ error: 'ბმული ვერ მოიძებნა ან ვადა გაუვიდა.' });
+    return;
+  }
+  res.json({ ok: true, pkg });
+});
+
+app.post('/api/review/:token/comments', previewLimiter, (req, res) => {
+  try {
+    const body = (req.body || {}) as { author?: string; timeSec?: number; text?: string };
+    const pkg = addReviewComment(String(req.params.token || ''), {
+      author: String(body.author || 'დამკვეთი'),
+      timeSec: Number(body.timeSec) || 0,
+      text: String(body.text || ''),
+    });
+    res.json({ ok: true, pkg });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'კომენტარის დამატება ვერ მოხერხდა.',
+    });
+  }
+});
+
+app.patch('/api/review/:token/comments/:commentId', previewLimiter, (req, res) => {
+  try {
+    const pkg = toggleReviewCommentResolved(
+      String(req.params.token || ''),
+      String(req.params.commentId || ''),
+      Boolean(req.body?.resolved),
+    );
+    res.json({ ok: true, pkg });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'სტატუსის განახლება ვერ მოხერხდა.',
+    });
+  }
+});
+
+// G8. Honest External Auto Lip-Sync Submission (Sync Labs API)
+app.post('/api/lipsync/submit', aiLimiter, async (req, res) => {
+  try {
+    const body = (req.body || {}) as { videoUrl?: string; audioUrl?: string };
+    const result = await submitSyncLabsLipSync({
+      videoUrl: String(body.videoUrl || ''),
+      audioUrl: String(body.audioUrl || ''),
+    });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Lip-Sync მოთხოვნა ვერ შესრულდა.',
+    });
+  }
+});
+
 // Explicit /api 404 JSON handler BEFORE Vite dev middleware or SPA static fallback
 app.use('/api', (req, res) => {
   res.status(404).json({
@@ -1080,7 +2074,7 @@ const apiJsonErrorHandler: express.ErrorRequestHandler = (err, req, res, next) =
   if (err instanceof multer.MulterError) {
     const isTooLarge = err.code === 'LIMIT_FILE_SIZE';
     const msg = isTooLarge
-      ? 'ფაილი ძალიან დიდია სერვერის ლიმიტისთვის (413). სცადეთ უფრო პატარა/შეკუმშული MP4.'
+      ? 'ფაილი აღემატება 500 მბ ლიმიტს (413). გთხოვთ აირჩიოთ უფრო მცირე ფაილი ან გამოიყენოთ „ზომის შემცირება ატვირთვამდე“.'
       : `ფაილის ატვირთვის შეცდომა: ${err.message}`;
     res.status(isTooLarge ? 413 : 400).json({ error: msg });
     return;
@@ -1088,7 +2082,7 @@ const apiJsonErrorHandler: express.ErrorRequestHandler = (err, req, res, next) =
 
   if (e.type === 'entity.too.large' || e.status === 413 || e.statusCode === 413) {
     res.status(413).json({
-      error: 'ფაილი ან მოთხოვნა ძალიან დიდია სერვერის ლიმიტისთვის (413). სცადეთ უფრო პატარა/შეკუმშული MP4.',
+      error: 'მოთხოვნის ზომა აღემატება სერვერის ლიმიტს (413). სცადეთ ნაწილ-ნაწილ ატვირთვა ან შეკუმშვის რეჟიმი.',
     });
     return;
   }
