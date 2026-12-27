@@ -160,7 +160,7 @@ export function AdminConsoleView({
             type="button"
             disabled={loading}
             onClick={() => void onRefresh()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-slate-900 dark:text-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-[#b8862d]/40 dark:hover:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-[#f4d794] transition-colors cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>{t.common.refresh}</span>
@@ -377,7 +377,7 @@ export function AdminConsoleView({
                       monthlyRendersCount: 0,
                     })
                   }
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2.5 py-1.5 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-slate-900 dark:text-slate-100 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2.5 py-1.5 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#b8862d]/40 dark:hover:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-[#f4d794] cursor-pointer"
                 >
                   <RotateCcw className="h-3 w-3 shrink-0" />
                   <span>{t.admin.resetQuotaBtn}</span>
@@ -450,7 +450,7 @@ export function AdminConsoleView({
                           monthlyRendersCount: 0,
                         })
                       }
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2.5 py-1 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-slate-900 dark:text-slate-100 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2.5 py-1 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#b8862d]/40 dark:hover:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-[#f4d794] cursor-pointer"
                     >
                       <RotateCcw className="h-3 w-3" />
                       <span>{t.admin.resetQuotaBtn}</span>

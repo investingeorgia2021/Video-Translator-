@@ -44,7 +44,7 @@ export class ErrorBoundary extends Component<Props, State> {
       const lang = readStoredUiLang();
       const t = getUiText(lang);
       return (
-        <div className="flex min-h-screen items-center justify-center bg-[#f5f3ee] dark:bg-[#07090e] p-6 text-slate-900 dark:text-slate-100 transition-colors">
+        <div className="flex min-h-screen items-center justify-center bg-[#f6f7fa] dark:bg-[#090b10] p-6 text-slate-900 dark:text-slate-100 transition-colors">
           <div className="studio-panel max-w-lg rounded-2xl p-6 space-y-4">
             <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400">
               <AlertTriangle className="h-6 w-6 shrink-0" />

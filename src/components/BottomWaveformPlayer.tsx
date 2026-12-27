@@ -50,18 +50,19 @@ export function BottomWaveformPlayer({
   const trackWrapRef = useRef<HTMLDivElement | null>(null);
   const [hoverRatio, setHoverRatio] = useState<number | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [containerWidth, setContainerWidth] = useState(0);
 
   const effectiveDuration = Math.max(duration || currentTrack?.durationSec || 0, 0.01);
   const progressRatio = Math.max(0, Math.min(1, currentTime / effectiveDuration));
 
-  // Draw crisp ElevenLabs monochrome bar waveform on HTML5 Canvas
+  // Draw crisp bar waveform on HTML5 Canvas
   useEffect(() => {
     const canvas = canvasRef.current;
     const wrap = trackWrapRef.current;
     if (!canvas || !wrap || !currentTrack) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const width = Math.max(120, Math.floor(wrap.clientWidth));
+    const width = Math.max(120, Math.floor(containerWidth || wrap.clientWidth));
     const height = 34;
     canvas.width = width * dpr;
     canvas.height = height * dpr;
@@ -78,9 +79,9 @@ export function BottomWaveformPlayer({
     const barW = Math.max(1.5, (width - gap * (bars - 1)) / bars);
     const isDark = theme === 'dark';
 
-    const activeColor = isDark ? '#e8c474' : '#b8862d';
-    const hoverColor = isDark ? '#9a7a3a' : '#d4a853';
-    const idleColor = isDark ? '#1f2738' : '#dcd6c9';
+    const activeColor = isDark ? '#e5a93b' : '#b45309';
+    const hoverColor = isDark ? '#a87d2d' : '#d99b26';
+    const idleColor = isDark ? '#232b3e' : '#d5dbe6';
 
     for (let i = 0; i < bars; i++) {
       const peak = waveformPeaks[i] ?? 0.25;
@@ -103,23 +104,19 @@ export function BottomWaveformPlayer({
       ctx.fill();
     }
 
-    // Playhead indicator line with soft VIP Gold glow
+    // Playhead indicator line
     const headX = Math.max(1, Math.min(width - 1, progressRatio * width));
-    ctx.save();
-    ctx.shadowColor = isDark ? 'rgba(244, 215, 148, 0.75)' : 'rgba(184, 134, 45, 0.55)';
-    ctx.shadowBlur = isPlaying ? 9 : 5;
-    ctx.fillStyle = isDark ? '#f4d794' : '#855c12';
+    ctx.fillStyle = isDark ? '#f5c663' : '#92400e';
     ctx.fillRect(headX - 0.75, 2, 1.5, height - 4);
-    ctx.restore();
-  }, [waveformPeaks, progressRatio, hoverRatio, theme, currentTrack, isPlaying]);
+  }, [waveformPeaks, progressRatio, hoverRatio, theme, currentTrack, isPlaying, containerWidth]);
 
-  // Redraw on resize
+  // Redraw accurately on container or sidebar resize
   useEffect(() => {
     const wrap = trackWrapRef.current;
     if (!wrap || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      // Trigger canvas redraw cleanly via hoverRatio no-op if needed
-      setHoverRatio((prev) => (prev === null ? null : prev));
+    const observer = new ResizeObserver((entries) => {
+      const w = Math.floor(entries[0]?.contentRect?.width || wrap.clientWidth);
+      if (w > 0) setContainerWidth(w);
     });
     observer.observe(wrap);
     return () => observer.disconnect();
@@ -259,7 +256,7 @@ export function BottomWaveformPlayer({
 
         {/* A/B Mix / Voice Toggle */}
         {currentTrack.hasMixMp3 && currentTrack.hasMp3 && (
-          <div className="hidden xl:inline-flex items-center rounded-lg border border-slate-900/10 dark:border-[#d4a853]/18 bg-[#f0ece4] dark:bg-[#080b12] p-0.5 shrink-0">
+          <div className="hidden xl:inline-flex items-center rounded-lg border border-slate-900/10 dark:border-white/10 bg-slate-100 dark:bg-[#0d1118] p-0.5 shrink-0">
             <button
               type="button"
               onClick={() => setAbMode('mix')}

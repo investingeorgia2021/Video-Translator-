@@ -1,5 +1,6 @@
 import {
   AudioWaveform,
+  Command,
   Languages,
   Loader2,
   Menu,
@@ -43,8 +44,10 @@ interface HeaderProps {
   onChangeTargetLang: (lang: TargetLanguageCode) => void;
   canSaveProject: boolean;
   savingProject: boolean;
+  autoSaveLabel?: string | null;
   onSaveProject: () => Promise<void>;
   onStartNewProject: () => void;
+  onOpenCommandPalette?: () => void;
   activeProgress: ActiveProgressInfo | null;
   userProfile: UserProfileRecord | null;
   isAuthenticated: boolean;
@@ -67,8 +70,10 @@ export function Header({
   onChangeTargetLang,
   canSaveProject,
   savingProject,
+  autoSaveLabel,
   onSaveProject,
   onStartNewProject,
+  onOpenCommandPalette,
   activeProgress,
   onOpenMobileMenu,
 }: HeaderProps) {
@@ -107,47 +112,68 @@ export function Header({
     : 0;
 
   return (
-    <header className="sticky top-0 z-30 w-full border-b border-slate-900/10 dark:border-white/[0.08] bg-[#fffdf9]/92 dark:bg-[#080b12]/90 backdrop-blur-xl transition-colors">
-      <div className="flex h-14 items-center justify-between gap-3 px-4 sm:px-6">
-        {/* Left: Mobile Menu Trigger + Breadcrumb Title */}
+    <header className="sticky top-0 z-30 w-full border-b border-slate-900/[0.08] dark:border-white/[0.07] bg-white/92 dark:bg-[#0d1118]/92 backdrop-blur-md transition-colors">
+      <div className="flex h-[52px] items-center justify-between gap-3 px-3 sm:px-6">
+        {/* Left: Mobile Menu + Breadcrumb */}
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             onClick={onOpenMobileMenu}
             aria-label="Open menu"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-900/10 dark:border-white/[0.08] text-slate-700 dark:text-slate-300 lg:hidden cursor-pointer"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-900/10 dark:border-white/[0.08] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] lg:hidden cursor-pointer"
           >
             <Menu className="h-4 w-4" />
           </button>
 
-          <div className="flex lg:hidden h-7 w-7 shrink-0 items-center justify-center rounded-md bg-gradient-to-b from-[#e2ba64] to-[#c49334] text-[#0b0e15]">
+          <div className="flex lg:hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#d99b26] text-[#0b0e15]">
             <AudioWaveform className="h-3.5 w-3.5" />
           </div>
 
           <div className="flex min-w-0 items-center gap-2 text-sm">
-            <span className="hidden sm:inline text-zinc-400 dark:text-zinc-500 font-medium">
+            <span className="hidden sm:inline font-medium text-slate-400 dark:text-slate-500 whitespace-nowrap shrink-0">
               DubSync KA
             </span>
-            <span className="hidden sm:inline text-zinc-300 dark:text-zinc-700">/</span>
+            <span className="hidden sm:inline text-slate-300 dark:text-slate-700" aria-hidden="true">
+              /
+            </span>
             <h1 className="truncate font-semibold tracking-tight text-slate-900 dark:text-slate-50">
               {viewTitle}
             </h1>
           </div>
 
+          {autoSaveLabel && (activeView === 'studio' || activeView === 'audio_studio') && (
+            <span className="hidden xl:inline-flex items-center gap-1.5 pl-2 font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+              <span aria-hidden="true">·</span>
+              <span>{autoSaveLabel}</span>
+            </span>
+          )}
+
           {activeProgress && (
-            <div className="hidden md:flex items-center gap-2 pl-2 text-xs text-slate-500 dark:text-slate-400">
-              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-zinc-950 dark:text-zinc-100" />
+            <div className="hidden md:flex items-center gap-1.5 pl-2 text-xs text-slate-600 dark:text-slate-300 shrink-0">
+              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-amber-600 dark:text-amber-400" />
               <span className="font-mono tabular-nums">{activePct}%</span>
             </div>
           )}
         </div>
 
-        {/* Right: Target Language + New + Save + Theme Toggle */}
+        {/* Right: Command Palette + Target Language + Save + New + Theme */}
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {/* Compact Target Dubbing Language Selector */}
+          {onOpenCommandPalette && (
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              title="სწრაფი მენიუ (Ctrl+K)"
+              className="hidden md:inline-flex h-8 items-center gap-2 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-slate-50 dark:bg-[#11151e] px-2.5 text-xs text-slate-600 dark:text-slate-400 hover:border-slate-900/20 dark:hover:border-white/15 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Command className="h-3.5 w-3.5 shrink-0" />
+              <span>{uiLang === 'en' ? 'Quick tools' : uiLang === 'ru' ? 'Быстрый поиск' : 'სწრაფი მენიუ'}</span>
+              <kbd className="font-mono text-[10px] text-slate-400 dark:text-slate-500">⌘K</kbd>
+            </button>
+          )}
+
           {(activeView === 'audio_studio' || activeView === 'studio') && (
-            <div className="hidden sm:flex items-center gap-1.5 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-[#f8f6f1] dark:bg-[#080b12] px-2.5 h-8">
-              <Languages className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
+            <div className="hidden sm:flex items-center gap-1.5 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-slate-50 dark:bg-[#11151e] px-2.5 h-8">
+              <Languages className="h-3.5 w-3.5 text-slate-500 shrink-0" />
               <select
                 value={targetLang}
                 onChange={(e) => onChangeTargetLang(e.target.value as TargetLanguageCode)}
@@ -158,7 +184,7 @@ export function Header({
                   <option
                     key={lang.code}
                     value={lang.code}
-                    className="bg-white text-zinc-950 dark:bg-[#080b12] dark:text-zinc-100"
+                    className="bg-white text-slate-900 dark:bg-[#11151e] dark:text-slate-100"
                   >
                     {getTargetLangDisplayName(lang.code, uiLang)}
                   </option>
@@ -167,13 +193,12 @@ export function Header({
             </div>
           )}
 
-          {/* Save Project */}
           {showSaveBtn && (
             <button
               type="button"
               disabled={savingProject}
               onClick={() => void onSaveProject()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#080b12] px-2.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex h-9 sm:h-8 items-center gap-1.5 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#11151e] px-2.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               {savingProject ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
@@ -184,25 +209,23 @@ export function Header({
             </button>
           )}
 
-          {/* New Project */}
           {(activeView === 'audio_studio' || activeView === 'studio') && (
             <button
               type="button"
               onClick={onStartNewProject}
-              className="btn-vip-gold inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              className="btn-vip-gold inline-flex h-9 sm:h-8 items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
             >
               <Plus className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden sm:inline">{t.header.newProject}</span>
             </button>
           )}
 
-          {/* Theme Toggle */}
           <button
             type="button"
             onClick={onToggleTheme}
-            title={theme === 'dark' ? 'Switch to Light (#ffffff)' : 'Switch to Dark (#09090b)'}
+            title={theme === 'dark' ? 'ნათელი თემა' : 'მუქი თემა'}
             aria-label="Toggle theme"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#080b12] text-slate-700 dark:text-slate-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+            className="inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#11151e] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
           >
             {theme === 'dark' ? (
               <Sun className="h-3.5 w-3.5" />
@@ -213,11 +236,11 @@ export function Header({
         </div>
       </div>
 
-      {/* Hairline live progress indicator when rendering */}
+      {/* Hairline live progress bar when processing or rendering */}
       {activeProgress && (
-        <div className="h-[2px] w-full bg-slate-200/85 dark:bg-white/[0.08] overflow-hidden">
+        <div className="h-[2px] w-full bg-slate-200 dark:bg-white/[0.07] overflow-hidden">
           <div
-            className="h-full bg-gradient-to-r from-[#c49334] to-[#f0ce82] transition-all duration-300"
+            className="h-full bg-[#d99b26] transition-all duration-300"
             style={{ width: `${activePct}%` }}
           />
         </div>

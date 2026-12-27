@@ -143,12 +143,12 @@ const ABBREVIATION_RULES: Array<[RegExp, string]> = [
   [/(?<!\p{L})შპს(?!\p{L})/gu, 'შეზღუდული პასუხისმგებლობის საზოგადოება'],
   [/(?<!\p{L})სს(?!\p{L})/gu, 'სააქციო საზოგადოება'],
   [/(?<!\p{L})აშშ(?!\p{L})/gu, 'ამერიკის შეერთებული შტატები'],
-  [/(?<!\p{L})AI(?!\p{L})/g, 'ეი აი'],
-  [/(?<!\p{L})API(?!\p{L})/g, 'ეი პი აი'],
-  [/(?<!\p{L})YouTube(?!\p{L})/gi, 'იუთუბი'],
-  [/(?<!\p{L})TikTok(?!\p{L})/gi, 'ტიკტოკი'],
-  [/(?<!\p{L})Instagram(?!\p{L})/gi, 'ინსტაგრამი'],
-  [/(?<!\p{L})Facebook(?!\p{L})/gi, 'ფეისბუქი'],
+  [/(?<!\p{L})AI(?!\p{L})/gu, 'ეი აი'],
+  [/(?<!\p{L})API(?!\p{L})/gu, 'ეი პი აი'],
+  [/(?<!\p{L})YouTube(?!\p{L})/giu, 'იუთუბი'],
+  [/(?<!\p{L})TikTok(?!\p{L})/giu, 'ტიკტოკი'],
+  [/(?<!\p{L})Instagram(?!\p{L})/giu, 'ინსტაგრამი'],
+  [/(?<!\p{L})Facebook(?!\p{L})/giu, 'ფეისბუქი'],
 ];
 
 export interface GeorgianNormalizationResult {
@@ -221,10 +221,8 @@ export function normalizeGeorgianForTts(input: string): GeorgianNormalizationRes
     return track(match, `ნომერი ${normalizeNumberString(num)}`);
   });
 
-  // 5) Abbreviations (skip the last placeholder entry)
-  for (let i = 0; i < ABBREVIATION_RULES.length - 1; i++) {
-    const [rx, replacement] = ABBREVIATION_RULES[i];
-    if (typeof replacement !== 'string') continue;
+  // 5) Abbreviations
+  for (const [rx, replacement] of ABBREVIATION_RULES) {
     text = text.replace(rx, (match) => track(match, replacement));
   }
 

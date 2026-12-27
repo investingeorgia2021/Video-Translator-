@@ -24,6 +24,7 @@ import {
   type VoiceAcousticProfile,
   type VoiceProfileId,
   type VoiceSampleQualityReport,
+  type WatermarkPosition,
 } from '../src/shared/dubsync.ts';
 import { resolveSafeChildPath, validateExternalUrl } from './security.ts';
 
@@ -689,6 +690,94 @@ export async function convertAudioToStereo44kWav(
   ]);
 }
 
+export interface PersonalVoiceProcessOptions {
+  denoise?: boolean;
+  normalize?: boolean;
+  volumeGain?: number;
+  startOffsetSec?: number;
+  targetDurationSec?: number;
+  trimOuterSilence?: boolean;
+}
+
+/**
+ * Processes a user's personal microphone recording or uploaded voiceover file into
+ * studio-grade 44.1kHz stereo PCM WAV with optional noise reduction (highpass + afftdn),
+ * broadcast loudness normalization (acompressor + loudnorm), volume gain, start offset,
+ * outer silence trimming, and exact duration locking.
+ */
+export async function processPersonalVoiceToStereo44kWav(
+  inputAudioPath: string,
+  outWavPath: string,
+  opts: PersonalVoiceProcessOptions = {},
+): Promise<void> {
+  const filters: string[] = [];
+
+  if (opts.trimOuterSilence) {
+    filters.push(
+      'silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.03',
+      'areverse',
+      'silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.04',
+      'areverse',
+    );
+  }
+
+  if (opts.denoise) {
+    filters.push('highpass=f=85', 'afftdn=nf=-25');
+  }
+
+  if (opts.normalize) {
+    filters.push(
+      'acompressor=threshold=-20dB:ratio=3:attack=15:release=180:makeup=2',
+      'loudnorm=I=-16:TP=-1.5:LRA=11',
+    );
+  }
+
+  const gain = Math.max(0.25, Math.min(2.0, Number(opts.volumeGain ?? 1.0)));
+  if (Math.abs(gain - 1.0) > 0.01) {
+    filters.push(`volume=${gain.toFixed(3)}`);
+  }
+
+  const offsetSec = Math.max(0, Math.min(36000, Number(opts.startOffsetSec ?? 0)));
+  if (offsetSec > 0.01) {
+    const delayMs = Math.round(offsetSec * 1000);
+    filters.push(`adelay=${delayMs}|${delayMs}`);
+  }
+
+  const targetDur = Number(opts.targetDurationSec ?? 0);
+  if (Number.isFinite(targetDur) && targetDur > 0.1) {
+    filters.push('apad', `atrim=0:${targetDur.toFixed(3)}`);
+  }
+
+  filters.push('alimiter=limit=0.95', 'aresample=44100');
+
+  await runFfmpeg([
+    '-y',
+    '-i',
+    inputAudioPath,
+    '-vn',
+    '-af',
+    filters.join(','),
+    '-ar',
+    '44100',
+    '-ac',
+    '2',
+    '-c:a',
+    'pcm_s16le',
+    outWavPath,
+  ]);
+
+  // Safety fallback if silence trimming emptied a very quiet recording
+  if (opts.trimOuterSilence) {
+    const pcmCheck = extractWavPcm(outWavPath);
+    if (pcmCheck.pcm.length < 44100 * 4 * 0.08) {
+      await processPersonalVoiceToStereo44kWav(inputAudioPath, outWavPath, {
+        ...opts,
+        trimOuterSilence: false,
+      });
+    }
+  }
+}
+
 /**
  * Mode 1: Free local FFmpeg background music preservation with Mid-Side center vocal cancellation
  * (stereo) or speech-band notch attenuation (mono).
@@ -1182,7 +1271,7 @@ function escapeFfmpegFilterPath(filePath: string): string {
  */
 export async function burnSubtitlesIntoMp4(opts: {
   sourceMp4Path: string;
-  segments: Array<{ id?: number; start: number; end: number; text: string }>;
+  segments: Array<{ id?: number; start: number; end: number; text: string; original?: string }>;
   styleOpts: SubtitleStyleOptions;
   outputMp4Path: string;
   srtMtimeRefPath?: string;
@@ -2109,6 +2198,360 @@ export async function submitSyncLabsLipSync(opts: {
     provider: 'synclabs',
   };
 }
+
+/**
+ * Extracts a bounded slice [startSec, startSec + durationSec] from any audio/video source
+ * into 44.1kHz stereo PCM WAV, optionally applying Mid-Side/notch vocal suppression.
+ */
+export async function extractAudioClipToStereo44kWav(opts: {
+  inputPath: string;
+  outWavPath: string;
+  startSec: number;
+  durationSec: number;
+  applyVocalSuppression?: boolean;
+  audioChannels?: number;
+  vocalSuppression?: number;
+}): Promise<void> {
+  const safeStart = Math.max(0, Number(opts.startSec) || 0);
+  const safeDur = Math.max(2, Math.min(20, Number(opts.durationSec) || 10));
+  const filters: string[] = [];
+
+  if (opts.applyVocalSuppression) {
+    const clampedMid = Math.max(0.01, Math.min(0.25, Number(opts.vocalSuppression) || 0.04));
+    const channels = Number(opts.audioChannels) || 2;
+    filters.push(
+      channels >= 2
+        ? `stereotools=mlev=${clampedMid.toFixed(3)}:slev=1.18,equalizer=f=1000:t=q:w=1.2:g=-4,equalizer=f=2400:t=q:w=1.4:g=-4,lowpass=f=14000,highpass=f=60`
+        : `equalizer=f=500:t=q:w=1.0:g=-8,equalizer=f=1200:t=q:w=1.1:g=-11,equalizer=f=2500:t=q:w=1.2:g=-9,volume=0.65,lowpass=f=14000,highpass=f=60`,
+    );
+  }
+
+  filters.push('apad', `atrim=0:${safeDur.toFixed(3)}`, 'aresample=44100');
+
+  await runFfmpeg([
+    '-y',
+    '-ss',
+    safeStart.toFixed(3),
+    '-t',
+    (safeDur + 0.5).toFixed(3),
+    '-i',
+    opts.inputPath,
+    '-vn',
+    '-af',
+    filters.join(','),
+    '-ar',
+    '44100',
+    '-ac',
+    '2',
+    '-c:a',
+    'pcm_s16le',
+    opts.outWavPath,
+  ]);
+}
+
+/**
+ * Places 0..N short speech clips at exact relative offsets onto a silent stereo 44.1kHz canvas
+ * of `durationSec` seconds for fast 10-second live mix auditioning.
+ */
+export async function composeClipVoiceCanvasWav(opts: {
+  clips: Array<{ wavPath: string; offsetSec: number }>;
+  durationSec: number;
+  outWavPath: string;
+}): Promise<void> {
+  const safeDur = Math.max(2, Math.min(20, Number(opts.durationSec) || 10));
+  const validClips = opts.clips.filter((c) => fs.existsSync(c.wavPath));
+
+  if (validClips.length === 0) {
+    await runFfmpeg([
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      `anullsrc=channel_layout=stereo:sample_rate=44100`,
+      '-t',
+      safeDur.toFixed(3),
+      '-ar',
+      '44100',
+      '-ac',
+      '2',
+      '-c:a',
+      'pcm_s16le',
+      opts.outWavPath,
+    ]);
+    return;
+  }
+
+  const args: string[] = [
+    '-y',
+    '-f',
+    'lavfi',
+    '-t',
+    safeDur.toFixed(3),
+    '-i',
+    'anullsrc=channel_layout=stereo:sample_rate=44100',
+  ];
+  const filterParts: string[] = [];
+  const mixInputs: string[] = ['[0:a]'];
+
+  validClips.forEach((clip, idx) => {
+    const inputIdx = idx + 1;
+    args.push('-i', clip.wavPath);
+    const delayMs = Math.max(0, Math.round((Number(clip.offsetSec) || 0) * 1000));
+    const label = `[c${idx}]`;
+    filterParts.push(
+      `[${inputIdx}:a]aformat=sample_rates=44100:channel_layouts=stereo,adelay=${delayMs}|${delayMs}${label}`,
+    );
+    mixInputs.push(label);
+  });
+
+  filterParts.push(
+    `${mixInputs.join('')}amix=inputs=${mixInputs.length}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95,atrim=0:${safeDur.toFixed(3)}[vout]`,
+  );
+
+  args.push(
+    '-filter_complex',
+    filterParts.join(';'),
+    '-map',
+    '[vout]',
+    '-ar',
+    '44100',
+    '-ac',
+    '2',
+    '-c:a',
+    'pcm_s16le',
+    opts.outWavPath,
+  );
+
+  await runFfmpeg(args);
+}
+
+/**
+ * Renders a fast 192kbps MP3 mix preview matching the exact sidechain ducking and mastering chain
+ * used in full video/audio rendering.
+ */
+export async function mixPreviewAudioToMp3(opts: {
+  voiceWavPath: string;
+  bgWavPath?: string;
+  musicVolume: number;
+  masteringPreset?: MasteringPresetId;
+  durationSec: number;
+  outMp3Path: string;
+}): Promise<void> {
+  const safeDur = Math.max(2, Math.min(20, Number(opts.durationSec) || 10));
+  const masterChain = buildMasteringFilterChain(opts.masteringPreset);
+  const masterSuffix = masterChain ? `,${masterChain}` : '';
+  const hasBg = Boolean(opts.bgWavPath && fs.existsSync(opts.bgWavPath));
+
+  const args: string[] = ['-y', '-i', opts.voiceWavPath];
+  if (hasBg && opts.bgWavPath) {
+    args.push('-i', opts.bgWavPath);
+    const vol = Math.max(0.02, Math.min(1.0, Number(opts.musicVolume) || 0.55)).toFixed(3);
+    const filterComplex = [
+      `[0:a]asplit=2[voice_sc][voice_mix]`,
+      `[1:a]volume=${vol}[bg_lvl]`,
+      `[bg_lvl][voice_sc]sidechaincompress=threshold=0.02:ratio=5:attack=25:release=300[bg_ducked]`,
+      `[voice_mix][bg_ducked]amix=inputs=2:duration=first:dropout_transition=2:normalize=0${masterSuffix},atrim=0:${safeDur.toFixed(3)}[aout]`,
+    ].join(';');
+    args.push('-filter_complex', filterComplex, '-map', '[aout]');
+  } else if (masterChain) {
+    args.push('-filter_complex', `[0:a]${masterChain},atrim=0:${safeDur.toFixed(3)}[aout]`, '-map', '[aout]');
+  } else {
+    args.push('-t', safeDur.toFixed(3));
+  }
+
+  args.push('-ar', '44100', '-ac', '2', '-c:a', 'libmp3lame', '-b:a', '192k', opts.outMp3Path);
+  await runFfmpeg(args);
+
+  if (!fs.existsSync(opts.outMp3Path) || fs.statSync(opts.outMp3Path).size <= 1024) {
+    throw new Error('მიქსის წინასწარი მოსმენის აწყობა ვერ მოხერხდა.');
+  }
+}
+
+/**
+ * Applies optional corner watermark logo overlay (PNG/JPG/WebP with configurable opacity & scale)
+ * and seamlessly concatenates optional Intro and/or Outro video clips normalized to the main video's
+ * resolution, pixel format, and 44.1 kHz stereo audio.
+ */
+export async function applyVideoBrandingAndClips(opts: {
+  mainMp4Path: string;
+  outputMp4Path: string;
+  workDir: string;
+  watermarkPath?: string;
+  watermarkPosition?: WatermarkPosition;
+  watermarkOpacity?: number;
+  watermarkScale?: number;
+  introVideoPath?: string;
+  outroVideoPath?: string;
+  onLog?: (msg: string) => void;
+}): Promise<void> {
+  const hasWatermark = Boolean(opts.watermarkPath && fs.existsSync(opts.watermarkPath));
+  const hasIntro = Boolean(opts.introVideoPath && fs.existsSync(opts.introVideoPath));
+  const hasOutro = Boolean(opts.outroVideoPath && fs.existsSync(opts.outroVideoPath));
+
+  if (!hasWatermark && !hasIntro && !hasOutro) {
+    if (opts.mainMp4Path !== opts.outputMp4Path) {
+      fs.copyFileSync(opts.mainMp4Path, opts.outputMp4Path);
+    }
+    return;
+  }
+
+  const mainProbe = await probeMedia(opts.mainMp4Path);
+  const targetW = Math.max(320, Math.round((mainProbe.width || 1280) / 2) * 2);
+  const targetH = Math.max(240, Math.round((mainProbe.height || 720) / 2) * 2);
+
+  const stamp = `brand_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const tmpDir = resolveSafeChildPath(opts.workDir, stamp);
+  fs.mkdirSync(tmpDir, { recursive: true });
+
+  try {
+    let workingMain = opts.mainMp4Path;
+
+    // 1. Apply corner watermark logo overlay onto the main video
+    if (hasWatermark && opts.watermarkPath) {
+      opts.onLog?.('ბრენდინგი: არხის ლოგოს (Watermark) დადება ვიდეოზე...');
+      const watermarkedMp4 = resolveSafeChildPath(tmpDir, 'watermarked_main.mp4');
+      const opacity = Math.max(0.2, Math.min(1.0, Number(opts.watermarkOpacity ?? 0.85)));
+      const scaleRatio = Math.max(0.06, Math.min(0.28, Number(opts.watermarkScale ?? 0.14)));
+      const logoW = Math.max(48, Math.round((targetW * scaleRatio) / 2) * 2);
+      const margin = Math.max(16, Math.round(Math.min(targetW, targetH) * 0.03));
+
+      const pos = opts.watermarkPosition || 'top_right';
+      const overlayExpr =
+        pos === 'top_left'
+          ? `${margin}:${margin}`
+          : pos === 'bottom_left'
+            ? `${margin}:main_h-overlay_h-${margin}`
+            : pos === 'bottom_right'
+              ? `main_w-overlay_w-${margin}:main_h-overlay_h-${margin}`
+              : `main_w-overlay_w-${margin}:${margin}`;
+
+      const filterComplex = [
+        `[1:v]scale=${logoW}:-1,format=rgba,colorchannelmixer=aa=${opacity.toFixed(2)}[wm]`,
+        `[0:v][wm]overlay=${overlayExpr}:shortest=1[vout]`,
+      ].join(';');
+
+      await runFfmpeg([
+        '-y',
+        '-i',
+        workingMain,
+        '-i',
+        opts.watermarkPath,
+        '-filter_complex',
+        filterComplex,
+        '-map',
+        '[vout]',
+        '-map',
+        '0:a?',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-profile:v',
+        'high',
+        '-level',
+        '4.1',
+        '-tag:v',
+        'avc1',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '20',
+        '-c:a',
+        'copy',
+        '-movflags',
+        '+faststart',
+        watermarkedMp4,
+      ]);
+      workingMain = watermarkedMp4;
+    }
+
+    // 2. Concatenate optional Intro + Main + Outro with normalized video/audio streams
+    if (hasIntro || hasOutro) {
+      opts.onLog?.(
+        `ბრენდინგი: ${hasIntro ? 'ინტრო + ' : ''}მთავარი ვიდეო${hasOutro ? ' + აუტრო' : ''} გაერთიანება...`,
+      );
+      const rawClips: string[] = [];
+      if (hasIntro && opts.introVideoPath) rawClips.push(opts.introVideoPath);
+      rawClips.push(workingMain);
+      if (hasOutro && opts.outroVideoPath) rawClips.push(opts.outroVideoPath);
+
+      const args: string[] = ['-y'];
+      const filterParts: string[] = [];
+      const concatInputs: string[] = [];
+
+      for (let idx = 0; idx < rawClips.length; idx++) {
+        const clipPath = rawClips[idx];
+        const p = await probeMedia(clipPath);
+        const clipDur = Math.max(0.5, p.duration || 3);
+        args.push('-i', clipPath);
+
+        filterParts.push(
+          `[${idx}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,format=yuv420p[v${idx}]`,
+        );
+
+        if (p.hasAudio) {
+          filterParts.push(
+            `[${idx}:a]aresample=44100,aformat=sample_rates=44100:channel_layouts=stereo[a${idx}]`,
+          );
+        } else {
+          filterParts.push(
+            `anullsrc=channel_layout=stereo:sample_rate=44100,atrim=0:${clipDur.toFixed(3)}[a${idx}]`,
+          );
+        }
+        concatInputs.push(`[v${idx}][a${idx}]`);
+      }
+
+      filterParts.push(
+        `${concatInputs.join('')}concat=n=${rawClips.length}:v=1:a=1[vfinal][afinal]`,
+      );
+
+      args.push(
+        '-filter_complex',
+        filterParts.join(';'),
+        '-map',
+        '[vfinal]',
+        '-map',
+        '[afinal]',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-profile:v',
+        'high',
+        '-level',
+        '4.1',
+        '-tag:v',
+        'avc1',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '20',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-ar',
+        '44100',
+        '-ac',
+        '2',
+        '-movflags',
+        '+faststart',
+        opts.outputMp4Path,
+      );
+
+      await runFfmpeg(args);
+    } else if (workingMain !== opts.outputMp4Path) {
+      fs.copyFileSync(workingMain, opts.outputMp4Path);
+    }
+
+    if (!fs.existsSync(opts.outputMp4Path) || fs.statSync(opts.outputMp4Path).size <= 4096) {
+      throw new Error('ბრენდირებული MP4 ვიდეოს აწყობა ვერ მოხერხდა.');
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 
 
 

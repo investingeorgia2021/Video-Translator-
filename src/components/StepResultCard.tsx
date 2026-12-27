@@ -6,13 +6,17 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  Eye,
   FileAudio,
   FileJson,
   FileText,
   Film,
+  Flame,
+  Languages,
   Loader2,
   Music,
   RefreshCw,
+  Smartphone,
   Sparkles,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -20,15 +24,18 @@ import { getUiText } from '../i18n/translations';
 import {
   formatTimecode,
   type JobStatusResponse,
+  type ShortsStyleId,
   type SubtitleBurnPosition,
   type SubtitleBurnSize,
   type SubtitleBurnStyle,
   type UiLanguageCode,
+  type ViralClipSuggestion,
 } from '../shared/dubsync';
 import {
   HttpError,
   fetchMediaBlobChunked,
   isSessionCheckError,
+  safeFetchJson,
 } from '../utils/safeFetch';
 
 interface StepResultCardProps {
@@ -85,9 +92,152 @@ export function StepResultCard({
   const [burnSize, setBurnSize] = useState<SubtitleBurnSize>('medium');
   const [burnPos, setBurnPos] = useState<SubtitleBurnPosition>('bottom');
   const [burnStyle, setBurnStyle] = useState<SubtitleBurnStyle>('outline');
+  const [burnBilingual, setBurnBilingual] = useState<boolean>(false);
+  const [liveSubPreview, setLiveSubPreview] = useState<boolean>(true);
+  const [showReelsGuide, setShowReelsGuide] = useState<boolean>(false);
+  const [videoTimeSec, setVideoTimeSec] = useState<number>(0);
+
+  // Direct 9:16 Reels / Shorts Export + AI Viral Clip Finder state
+  const [reelsStartSec, setReelsStartSec] = useState<number>(0);
+  const [reelsEndSec, setReelsEndSec] = useState<number>(() =>
+    Math.min(30, Math.max(5, Math.round(job.duration || 30))),
+  );
+  const [reelsLayout, setReelsLayout] = useState<'blur_fill' | 'center_crop'>('blur_fill');
+  const [reelsStyle, setReelsStyle] = useState<ShortsStyleId>('hormozi_gold');
+  const [reelsExporting, setReelsExporting] = useState(false);
+  const [viralClips, setViralClips] = useState<ViralClipSuggestion[]>([]);
+  const [viralLoading, setViralLoading] = useState(false);
+  const [viralError, setViralError] = useState<string | null>(null);
 
   const directSrc = abMode === 'dubbed' ? mp4StreamUrl : sourceStreamUrl;
   const activeVideoSrc = blobSrc || directSrc;
+
+  const originalById = useMemo(
+    () => new Map((job.segments || []).map((s) => [Number(s.id), (s.original || '').trim()])),
+    [job.segments],
+  );
+  const hasOriginalTexts = useMemo(
+    () => (job.segments || []).some((s) => Boolean((s.original || '').trim())),
+    [job.segments],
+  );
+
+  const activeLiveSubtitle = useMemo<{ text: string; original?: string } | null>(() => {
+    if (!job.placedSegments.length) return null;
+    const match =
+      job.placedSegments.find(
+        (s) => videoTimeSec >= s.actual_start - 0.05 && videoTimeSec <= s.actual_end + 0.08,
+      ) || job.placedSegments[0];
+    if (!match) return null;
+    const orig = originalById.get(Number(match.id));
+    return {
+      text: match.text,
+      original: orig && orig !== match.text ? orig : undefined,
+    };
+  }, [job.placedSegments, originalById, videoTimeSec]);
+
+  const handleFindViralClips = async () => {
+    if (viralLoading) return;
+    setViralLoading(true);
+    setViralError(null);
+    try {
+      const segs =
+        job.placedSegments.length > 0
+          ? job.placedSegments.map((p) => ({ start: p.actual_start, end: p.actual_end, text: p.text }))
+          : (job.segments || []).map((s) => ({ start: s.start, end: s.end, text: s.text }));
+      const data = await safeFetchJson<{ ok: boolean; clips: ViralClipSuggestion[] }>(
+        '/api/ai/viral-clips',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            segments: segs,
+            durationSec: job.duration || 60,
+            title: job.sourceName || 'ვიდეო',
+          }),
+        },
+      );
+      setViralClips(data.clips || []);
+      if (data.clips?.[0]) {
+        setReelsStartSec(Math.floor(data.clips[0].startSec));
+        setReelsEndSec(Math.ceil(data.clips[0].endSec));
+      }
+    } catch (err) {
+      setViralError(
+        err instanceof Error ? err.message : 'ვირუსული მომენტების პოვნა ვერ მოხერხდა.',
+      );
+    } finally {
+      setViralLoading(false);
+    }
+  };
+
+  // Keyboard shortcuts when Result card is open: A = Dubbed, B = Original
+  useEffect(() => {
+    if (!isOpen || !job.hasSource) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'a') {
+        handleSwitchAb('dubbed');
+      } else if (k === 'b') {
+        handleSwitchAb('original');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, job.hasSource, abMode]);
+
+  const handleExportReels9x16 = async () => {
+    if (reelsExporting || downloadingKey) return;
+    setReelsExporting(true);
+    setDownloadError(null);
+    try {
+      const res = await fetch('/api/shorts/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jobId: job.jobId,
+          startSec: Math.max(0, reelsStartSec),
+          endSec: Math.max(reelsStartSec + 1, reelsEndSec),
+          layoutMode: reelsLayout,
+          styleId: reelsStyle,
+          segments: job.placedSegments.map((p) => ({
+            start: p.actual_start,
+            end: p.actual_end,
+            text: p.text,
+          })),
+        }),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(errBody?.error || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `dubsync_reels_9x16_${reelsStyle}.mp4`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (err) {
+      setDownloadError(
+        err instanceof Error ? err.message : '9:16 Reels ვიდეოს ექსპორტი ვერ მოხერხდა.',
+      );
+    } finally {
+      setReelsExporting(false);
+    }
+  };
 
   // Revoke any active Blob URL and cancel pending chunk fetches when job, render, or A/B stream changes
   useEffect(() => {
@@ -399,29 +549,61 @@ export function StepResultCard({
                     <span>{t.result.abCompareLabel}</span>
                   </span>
 
-                  <div className="inline-flex max-w-full flex-wrap rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#080b12] p-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {job.placedSegments.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setLiveSubPreview((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                          liveSubPreview
+                            ? 'border-[#b45309]/40 dark:border-[#e5a93b]/40 bg-[#b45309]/10 dark:bg-[#e5a93b]/12 text-[#92400e] dark:text-[#f5c76b]'
+                            : 'border-slate-900/10 dark:border-white/10 bg-white dark:bg-[#0d1118] text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        <Eye className="h-3.5 w-3.5 shrink-0" />
+                        <span>სუბტიტრის პრევიუ</span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
-                      onClick={() => handleSwitchAb('dubbed')}
-                      className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                        abMode === 'dubbed'
-                          ? 'bg-emerald-600 text-white'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      onClick={() => setShowReelsGuide((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                        showReelsGuide
+                          ? 'border-[#b45309]/40 dark:border-[#e5a93b]/40 bg-[#b45309]/10 dark:bg-[#e5a93b]/12 text-[#92400e] dark:text-[#f5c76b]'
+                          : 'border-slate-900/10 dark:border-white/10 bg-white dark:bg-[#0d1118] text-slate-600 dark:text-slate-400'
                       }`}
                     >
-                      {t.result.abDubbed}
+                      <Smartphone className="h-3.5 w-3.5 shrink-0" />
+                      <span>9:16 ჩარჩო</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSwitchAb('original')}
-                      className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                        abMode === 'original'
-                          ? 'bg-slate-700 text-white'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      {t.result.abOriginal}
-                    </button>
+
+                    <div className="inline-flex max-w-full flex-wrap rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#0d1118] p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchAb('dubbed')}
+                        title="კლავიში A"
+                        className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                          abMode === 'dubbed'
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {t.result.abDubbed} (A)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchAb('original')}
+                        title="კლავიში B"
+                        className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                          abMode === 'original'
+                            ? 'bg-slate-700 text-white'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {t.result.abOriginal} (B)
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -434,10 +616,11 @@ export function StepResultCard({
                   playsInline
                   preload="metadata"
                   onLoadedMetadata={handleVideoLoadedMetadata}
+                  onTimeUpdate={(e) => setVideoTimeSec(e.currentTarget.currentTime)}
                   onError={handleVideoError}
                   className="max-h-[440px] w-full object-contain"
                 >
-                  {abMode === 'dubbed' && job.hasVtt && (
+                  {abMode === 'dubbed' && job.hasVtt && !liveSubPreview && (
                     <track
                       kind="subtitles"
                       src={vttTrackUrl}
@@ -447,6 +630,55 @@ export function StepResultCard({
                     />
                   )}
                 </video>
+
+                {/* Live 9:16 Vertical Reels Safe-Zone Frame Overlay */}
+                {showReelsGuide && (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                    <div className="h-full aspect-[9/16] max-w-full border-2 border-dashed border-[#e5a93b]/85 bg-[#e5a93b]/[0.04] relative">
+                      <span className="absolute top-2 left-2 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#f5c76b]">
+                        9:16 REELS
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Live WYSIWYG Burned Subtitle Visual Preview Overlay */}
+                {liveSubPreview && abMode === 'dubbed' && activeLiveSubtitle && (
+                  <div
+                    className={`pointer-events-none absolute inset-x-4 flex justify-center ${
+                      burnPos === 'top'
+                        ? 'top-4'
+                        : burnPos === 'middle'
+                          ? 'top-1/2 -translate-y-1/2'
+                          : 'bottom-12'
+                    }`}
+                  >
+                    <div
+                      className={`max-w-[90%] text-center leading-snug text-white break-words ${
+                        burnStyle === 'box'
+                          ? 'rounded-md bg-black/78 px-3 py-1.5'
+                          : 'px-2 py-0.5 [text-shadow:0_2px_4px_#000,0_0_3px_#000,-1px_-1px_0_#000,1px_1px_0_#000]'
+                      }`}
+                    >
+                      {burnBilingual && activeLiveSubtitle.original && (
+                        <div className="text-[11px] font-normal text-slate-200/90 mb-0.5">
+                          {activeLiveSubtitle.original}
+                        </div>
+                      )}
+                      <div
+                        className={`font-bold ${
+                          burnSize === 'small'
+                            ? 'text-xs'
+                            : burnSize === 'large'
+                              ? 'text-base sm:text-lg'
+                              : 'text-sm'
+                        }`}
+                      >
+                        {activeLiveSubtitle.text}
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {fallbackLoading && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/80 px-4 text-center text-xs text-slate-200">
@@ -635,14 +867,27 @@ export function StepResultCard({
                       </label>
                     </div>
 
+                    {hasOriginalTexts && (
+                      <label className="flex items-center gap-2 rounded-lg border border-slate-900/10 dark:border-white/10 bg-white/70 dark:bg-black/25 px-2.5 py-1.5 text-[11px] font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={burnBilingual}
+                          onChange={(e) => setBurnBilingual(e.target.checked)}
+                          className="accent-amber-600 rounded"
+                        />
+                        <Languages className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                        <span>ორმაგი სუბტიტრები (ქართული + ორიგინალი)</span>
+                      </label>
+                    )}
+
                     <button
                       type="button"
                       disabled={Boolean(downloadingKey)}
                       onClick={() =>
                         void handleChunkedDownload(
                           'mp4_burned',
-                          `/api/file/${job.jobId}/mp4_burned?size=${burnSize}&pos=${burnPos}&style=${burnStyle}&v=${cacheKey}`,
-                          `dubbed_${langTag}_burned.mp4`,
+                          `/api/file/${job.jobId}/mp4_burned?size=${burnSize}&pos=${burnPos}&style=${burnStyle}&bilingual=${burnBilingual ? '1' : '0'}&v=${cacheKey}`,
+                          `dubbed_${langTag}_${burnBilingual ? 'bilingual_' : ''}burned.mp4`,
                           'video/mp4',
                         )
                       }
@@ -659,7 +904,146 @@ export function StepResultCard({
                             ? downloadProgress > 0
                               ? `${t.result.dlMp4Burned} · ${downloadProgress}%`
                               : t.result.dlMp4BurnedPreparing
-                            : t.result.dlMp4Burned}
+                            : burnBilingual
+                              ? `${t.result.dlMp4Burned} (2 ენა)`
+                              : t.result.dlMp4Burned}
+                        </span>
+                      </span>
+                      <Download className="h-4 w-4 shrink-0" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Direct 1-Click 9:16 Reels / Shorts / TikTok Export Deck */}
+                {job.hasMp4 && (
+                  <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-50/80 dark:bg-[#0d1118] p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        <Smartphone className="h-3.5 w-3.5 text-[#b45309] dark:text-[#e5a93b] shrink-0" />
+                        <span>Reels / Shorts / TikTok (9:16)</span>
+                      </span>
+                      <button
+                        type="button"
+                        disabled={viralLoading || job.placedSegments.length === 0}
+                        onClick={() => void handleFindViralClips()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-orange-500/35 bg-orange-500/10 px-2 py-1 text-[10px] font-semibold text-orange-700 dark:text-orange-300 hover:bg-orange-500/20 disabled:opacity-45 cursor-pointer transition-colors"
+                      >
+                        {viralLoading ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Flame className="h-3 w-3" />
+                        )}
+                        <span>ვირუსული მომენტები (AI)</span>
+                      </button>
+                    </div>
+
+                    {viralError && (
+                      <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-300">
+                        {viralError}
+                      </div>
+                    )}
+
+                    {viralClips.length > 0 && (
+                      <div className="space-y-1.5">
+                        {viralClips.map((clip) => {
+                          const isPicked =
+                            Math.abs(reelsStartSec - Math.floor(clip.startSec)) <= 1 &&
+                            Math.abs(reelsEndSec - Math.ceil(clip.endSec)) <= 1;
+                          return (
+                            <button
+                              key={clip.id}
+                              type="button"
+                              onClick={() => {
+                                setReelsStartSec(Math.floor(clip.startSec));
+                                setReelsEndSec(Math.ceil(clip.endSec));
+                                if (videoRef.current) {
+                                  videoRef.current.currentTime = clip.startSec;
+                                }
+                              }}
+                              className={`w-full text-left rounded-lg border px-2.5 py-2 transition-colors cursor-pointer ${
+                                isPicked
+                                  ? 'border-orange-500/50 bg-orange-500/10'
+                                  : 'border-slate-900/10 dark:border-white/10 bg-white dark:bg-[#080b12] hover:border-orange-500/35'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                  {clip.title}
+                                </span>
+                                <span className="font-mono text-[10px] font-bold text-orange-600 dark:text-orange-400 shrink-0 tabular-nums">
+                                  {clip.score}% · {formatTimecode(clip.startSec)}–{formatTimecode(clip.endSec)}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">
+                                {clip.hookReason}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="min-w-0 space-y-1 text-[10px] font-medium text-slate-600 dark:text-slate-400">
+                        <span>დაწყება (წმ)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={Math.max(0, Math.floor(job.duration || 60))}
+                          value={reelsStartSec}
+                          onChange={(e) => setReelsStartSec(Math.max(0, Number(e.target.value) || 0))}
+                          className="studio-inset w-full rounded-lg px-2 py-1 font-mono text-xs tabular-nums text-slate-900 dark:text-slate-100"
+                        />
+                      </label>
+                      <label className="min-w-0 space-y-1 text-[10px] font-medium text-slate-600 dark:text-slate-400">
+                        <span>დასასრული (წმ)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={Math.max(1, Math.ceil(job.duration || 60))}
+                          value={reelsEndSec}
+                          onChange={(e) => setReelsEndSec(Math.max(1, Number(e.target.value) || 15))}
+                          className="studio-inset w-full rounded-lg px-2 py-1 font-mono text-xs tabular-nums text-slate-900 dark:text-slate-100"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={reelsLayout}
+                        onChange={(e) => setReelsLayout(e.target.value as 'blur_fill' | 'center_crop')}
+                        aria-label="9:16 კადრის რეჟიმი"
+                        className="studio-inset w-full rounded-lg px-2 py-1 text-xs font-medium text-slate-900 dark:text-slate-100 cursor-pointer"
+                      >
+                        <option value="blur_fill">Blur ფონი</option>
+                        <option value="center_crop">ცენტრალური კროპი</option>
+                      </select>
+                      <select
+                        value={reelsStyle}
+                        onChange={(e) => setReelsStyle(e.target.value as ShortsStyleId)}
+                        aria-label="9:16 სუბტიტრის სტილი"
+                        className="studio-inset w-full rounded-lg px-2 py-1 text-xs font-medium text-slate-900 dark:text-slate-100 cursor-pointer"
+                      >
+                        <option value="hormozi_gold">Hormozi Gold</option>
+                        <option value="cinema_box">Cinema Box</option>
+                        <option value="clean_minimal">Clean Minimal</option>
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={reelsExporting || Boolean(downloadingKey)}
+                      onClick={() => void handleExportReels9x16()}
+                      className="inline-flex w-full items-center justify-between gap-2.5 rounded-xl border border-[#b45309]/40 dark:border-[#e5a93b]/40 bg-[#b45309]/10 dark:bg-[#e5a93b]/12 px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-[#92400e] dark:text-[#f5c76b] hover:bg-[#b45309]/16 dark:hover:bg-[#e5a93b]/18 transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        {reelsExporting ? (
+                          <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                        ) : (
+                          <Smartphone className="h-4 w-4 shrink-0" />
+                        )}
+                        <span className="truncate">
+                          {reelsExporting ? 'იწყობა 9:16 Reels...' : '9:16 Reels ექსპორტი (MP4)'}
                         </span>
                       </span>
                       <Download className="h-4 w-4 shrink-0" />

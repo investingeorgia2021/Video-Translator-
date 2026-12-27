@@ -390,7 +390,7 @@ export const ChaptersStudioPanel: React.FC<ChaptersStudioPanelProps> = ({
                 className="rounded-xl border border-[#e5dfd3] dark:border-[#1d2433] bg-white/75 dark:bg-[#090d16] p-3.5 space-y-2.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                  <div className="flex items-center gap-2 w-full sm:flex-1 sm:min-w-[200px] min-w-0">
                     <span className="font-mono text-xs font-bold text-[#b8862d] dark:text-[#e8c474] px-2 py-0.5 rounded bg-[#d4a853]/15">
                       {idx + 1}
                     </span>

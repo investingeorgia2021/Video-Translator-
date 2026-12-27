@@ -198,6 +198,7 @@ export function JsonAudioStudioView({
   onOpenChapters,
   onOpenRecorder,
   onOpenCloneSfx,
+  onOpenCreatorSuite,
   customVoices,
   onOpenMyVoices,
 }: JsonAudioStudioViewProps) {
@@ -1241,7 +1242,7 @@ export function JsonAudioStudioView({
     <div className="space-y-4">
       {/* Compact Monochrome Sub-mode Switcher: Text/JSON TTS (Default) | Audio File Dubbing */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-900/10 dark:border-white/[0.08] pb-3">
-        <div className="inline-flex rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-[#f0ece4] dark:bg-[#080b12] p-0.5">
+        <div className="inline-flex rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-slate-100 dark:bg-[#0d1118] p-0.5">
           <button
             type="button"
             onClick={() => setStudioMode('from_json')}
@@ -1326,7 +1327,7 @@ export function JsonAudioStudioView({
           )}
 
           {/* Mobile Pane Switcher (Editor / Settings / History) */}
-          <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-[#f0ece4] dark:bg-[#080b12] p-0.5 lg:hidden">
+          <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-slate-100 dark:bg-[#0d1118] p-0.5 lg:hidden">
             {(
               [
                 {
@@ -2104,7 +2105,7 @@ export function JsonAudioStudioView({
                       <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                         {uiLang === 'en' ? 'Pacing & Pauses' : uiLang === 'ru' ? 'Темп и паузы' : 'რიტმი და პაუზები'}
                       </span>
-                      <div className="inline-flex rounded-md border border-slate-900/10 dark:border-white/[0.08] bg-[#f0ece4] dark:bg-[#080b12] p-0.5 text-[10px]">
+                      <div className="inline-flex rounded-md border border-slate-900/10 dark:border-white/[0.08] bg-slate-100 dark:bg-[#0d1118] p-0.5 text-[10px]">
                         <button
                           type="button"
                           onClick={() => setTimingMode('sequential')}

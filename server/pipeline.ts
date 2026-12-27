@@ -25,6 +25,7 @@ import { isGeminiConfigured, transcribeAndTranslateWithGemini } from './gemini.t
 import { addJobLog, setJobProgress, type Job } from './jobs.ts';
 import {
   applyAtempoToWav,
+  applyVideoBrandingAndClips,
   convertAudioToStereo44kWav,
   downloadDirectVideo,
   downloadWithYtDlp,
@@ -36,6 +37,7 @@ import {
   mixAndMasterAudioOnly,
   mixAndMuxFinalVideo,
   probeMedia,
+  processPersonalVoiceToStereo44kWav,
   runReplicateDemucs,
   trimSilenceToStereo44kWav,
   writeStereo44kWav,
@@ -143,6 +145,16 @@ export async function runPreparePipeline(job: Job, params: PrepareParams): Promi
 
     const hasJsonText = Boolean(params.segmentsJsonRaw && params.segmentsJsonRaw.trim().length > 0);
 
+    if (params.mode === 'personal_voice') {
+      job.segments = [];
+      setJobProgress(job, 100, 'ready_for_render');
+      addJobLog(
+        job,
+        'ვიდეო მზადაა პირადი ხმის დასადებად (0 AI ხარჯი) — ატვირთეთ აუდიო ბილიკი ან ჩაწერეთ მიკროფონით.',
+      );
+      return;
+    }
+
     if (params.mode === 'json_direct' || hasJsonText) {
       addJobLog(job, 'JSON თარგმანის დამუშავება და სეგმენტების ნორმალიზაცია (0 API ხარჯი)...');
       const parsed = parseFlexibleSegmentsJson(params.segmentsJsonRaw || '');
@@ -214,6 +226,50 @@ export async function runRenderPipeline(
       }
     }
 
+    const musicVolume = Math.max(0.05, Math.min(1.0, Number(req.musicVolume) || 0.55));
+    const vocalSuppression = Math.max(0.02, Math.min(0.15, Number(req.vocalSuppression) || 0.04));
+    const isPersonalTrackMode = req.voiceSourceMode === 'personal_track';
+    const personalDenoise = req.personalVoiceDenoise !== false;
+    const personalNormalize = req.personalVoiceNormalize !== false;
+
+    const georgianWavPath = resolveSafeChildPath(job.dir, 'georgian_only_synced.wav');
+    let finalMixTargetDuration = job.duration;
+
+    if (isPersonalTrackMode) {
+      if (!job.personalVoicePath || !fs.existsSync(job.personalVoicePath)) {
+        throw new Error('გთხოვთ ჯერ ჩაწეროთ ან ატვირთოთ თქვენი პირადი ხმის ბილიკი.');
+      }
+
+      job.error = undefined;
+      job.placedSegments = [];
+      setJobProgress(job, 15, 'rendering');
+      const fxTags = [
+        personalDenoise ? 'ხმაურის შემცირება' : null,
+        personalNormalize ? 'ხმამაღლობის გათანაბრება' : null,
+      ]
+        .filter(Boolean)
+        .join(' + ');
+      addJobLog(
+        job,
+        `მთლიანი პირადი ხმის ბილიკის დამუშავება (${job.personalVoiceName || 'პირადი ხმა'}${fxTags ? ` · ${fxTags}` : ''})...`,
+      );
+
+      await processPersonalVoiceToStereo44kWav(job.personalVoicePath, georgianWavPath, {
+        denoise: personalDenoise,
+        normalize: personalNormalize,
+        volumeGain: Math.max(0.25, Math.min(2.0, Number(req.personalVoiceVolume ?? 1.0))),
+        startOffsetSec: Math.max(0, Number(req.personalVoiceOffsetSec ?? 0)),
+        targetDurationSec: job.duration > 0 ? job.duration : undefined,
+        trimOuterSilence: false,
+      });
+
+      job.outputWavPath = georgianWavPath;
+      setJobProgress(job, 62);
+      const georgianMp3Path = resolveSafeChildPath(job.dir, 'georgian_only_synced.mp3');
+      await encodeWavToMp3(georgianWavPath, georgianMp3Path);
+      job.outputMp3Path = georgianMp3Path;
+      addJobLog(job, 'პირადი ხმის ბილიკი მზადაა ვიდეოსთან შერევისთვის.');
+    } else {
     const defaultChannel: SpeakerChannel = {
       id: 'ch1',
       name: 'კაცი — გიორგი',
@@ -253,14 +309,17 @@ export async function runRenderPipeline(
     const glossaryRules = sanitizeGlossaryRules(req.glossaryRules);
     let glossaryAppliedHits = 0;
 
-    const sanitizedSegments: Segment[] = req.segments
+    type SegmentWithOrigin = Segment & { originId: number };
+    const sanitizedSegments: SegmentWithOrigin[] = req.segments
       .map((s) => {
         const displayText = String(s.text || '').trim();
         const rawTtsText = String(s.tts_text || s.text || '').trim();
         const gloss = applyGlossaryToText(rawTtsText, glossaryRules);
         glossaryAppliedHits += gloss.matchedCount;
+        const origId = Number(s.id) || 0;
         return {
-          id: Number(s.id) || 0,
+          id: origId,
+          originId: origId,
           start: Math.max(0, Number(s.start) || 0),
           end: Math.max(0.1, Number(s.end) || 0.5),
           original: String(s.original || '').trim(),
@@ -271,7 +330,12 @@ export async function runRenderPipeline(
         };
       })
       .filter((s) => {
-        if (s.tts_text.length === 0) return false;
+        const hasPersonalRec = Boolean(
+          s.originId > 0 &&
+            job.segmentAudioPaths?.[s.originId]?.path &&
+            fs.existsSync(job.segmentAudioPaths[s.originId].path),
+        );
+        if (!hasPersonalRec && s.tts_text.length === 0) return false;
         const ch = resolveChannelForSegment(s.channelId);
         return isChannelAudible(ch);
       })
@@ -308,8 +372,6 @@ export async function runRenderPipeline(
     const minGap = Math.max(0.02, Math.min(0.45, Number(req.minGap ?? 0.08)));
     const strictSync = req.strictSync !== false;
     const maxAtempo = Math.max(1.0, Math.min(1.8, Number(req.maxAtempo) || 1.45));
-    const musicVolume = Math.max(0.1, Math.min(1.0, Number(req.musicVolume) || 0.55));
-    const vocalSuppression = Math.max(0.02, Math.min(0.15, Number(req.vocalSuppression) || 0.04));
 
     let cachedActiveWavs = new Map<number, string>();
     if (req.aiFitDuration && isGeminiConfigured()) {
@@ -336,7 +398,11 @@ export async function runRenderPipeline(
           keepWavDir: fitMode === 'active_tts' ? fitCacheDir : undefined,
           onLog: (m) => addJobLog(job, m),
         });
-        activeSegments = fitOut.updatedSegments;
+        const originById = new Map(activeSegments.map((s) => [s.id, s.originId]));
+        activeSegments = fitOut.updatedSegments.map((s) => ({
+          ...s,
+          originId: originById.get(s.id) ?? s.id,
+        }));
         cachedActiveWavs = fitOut.cachedActiveWavs;
         // Keep job.segments in sync so SRT/VTT subtitles match the rewritten speech
         const updatedMap = new Map(activeSegments.map((s) => [s.id, s]));
@@ -415,8 +481,22 @@ export async function runRenderPipeline(
       const cachedMp3 = resolveSafeChildPath(ttsCacheDir, `${cacheKey}.mp3`);
 
       let engineUsed: string = engineChoice;
+      let isPersonalRecording = false;
+      const personalRec =
+        seg.originId > 0 ? job.segmentAudioPaths?.[seg.originId] : undefined;
       const preSynthesizedWav = cachedActiveWavs.get(seg.id);
-      if (preSynthesizedWav && fs.existsSync(preSynthesizedWav)) {
+
+      if (personalRec && fs.existsSync(personalRec.path)) {
+        // User recorded/uploaded their own voice for this specific phrase — skip TTS completely!
+        await processPersonalVoiceToStereo44kWav(personalRec.path, trimWav, {
+          denoise: personalDenoise,
+          normalize: personalNormalize,
+          trimOuterSilence: true,
+        });
+        engineUsed = 'პირადი ხმა (Mic)';
+        isPersonalRecording = true;
+        ttsCacheHits++;
+      } else if (preSynthesizedWav && fs.existsSync(preSynthesizedWav)) {
         // Reuse exact winning WAV from active_tts AI-fit so paid ElevenLabs credits are NEVER spent twice!
         fs.copyFileSync(preSynthesizedWav, trimWav);
         engineUsed = `${engineChoice} (AI-fit cached)`;
@@ -472,15 +552,18 @@ export async function runRenderPipeline(
         rawMp3: fs.existsSync(rawMp3) ? rawMp3 : trimWav,
         trimWav,
         engineUsed,
+        isPersonalRecording,
         ttsEngine: engineChoice,
         voice: voiceChoice,
         baseRate,
         basePitch,
         channelId: ch.id,
         channelName: ch.name,
-        voiceProfile: (ch.voiceProfile || seg.voiceProfile) as VoiceProfileId | undefined,
-        customVoiceProfile: ch.customVoiceProfile,
-        volumeGain: Number(ch.volume ?? 1.0),
+        voiceProfile: isPersonalRecording ? undefined : ((ch.voiceProfile || seg.voiceProfile) as VoiceProfileId | undefined),
+        customVoiceProfile: isPersonalRecording ? undefined : ch.customVoiceProfile,
+        volumeGain: isPersonalRecording
+          ? Math.max(0.25, Math.min(2.0, Number(req.personalVoiceVolume ?? 1.0)))
+          : Number(ch.volume ?? 1.0),
       };
     });
 
@@ -578,7 +661,7 @@ export async function runRenderPipeline(
         audioFlowMode !== 'original' ? rawDur : Math.max(0.3, nextDeadline - actualStart);
 
       // Stage 0 (0-credit): If phrase overflows, compress long internal dead pauses (>0.22s) BEFORE touching voice speed
-      if (rawDur > available) {
+      if (rawDur > available && !meta.isPersonalRecording) {
         try {
           const tightWav = resolveSafeChildPath(partsDir, `seg_${seg.id}_tight.wav`);
           await trimSilenceToStereo44kWav(meta.rawMp3, tightWav, true);
@@ -595,7 +678,9 @@ export async function runRenderPipeline(
 
       // Stage A (Edge TTS only — FREE): Native Neural Edge Rate FIRST (never re-spends paid ElevenLabs credits)
       const canUseNativeEdgeBoost =
-        meta.ttsEngine === 'edge' && engineUsedFinal.toLowerCase().includes('edge');
+        !meta.isPersonalRecording &&
+        meta.ttsEngine === 'edge' &&
+        engineUsedFinal.toLowerCase().includes('edge');
       if (rawDur > available && rawDur / available > 1.12 && canUseNativeEdgeBoost) {
         const nativePct = Math.min(35, Math.round((rawDur / available - 1) * 100));
         const boostedRate = Math.min(45, Math.max(meta.baseRate + 5, meta.baseRate + nativePct));
@@ -729,7 +814,6 @@ export async function runRenderPipeline(
     // - Video or 'original' mode: exact job.duration
     // - Audio-only compact modes ('cap_pauses' / 'continuous'): stop cleanly 0.25s after final speech (no dead tail)
     let finalPcmChunks = pcmChunks;
-    let finalMixTargetDuration = job.duration;
     if (job.isAudioOnly && audioFlowMode !== 'original') {
       const tailPadFrames = Math.round(0.25 * SAMPLE_RATE);
       pcmChunks.push(Buffer.alloc(tailPadFrames * BYTES_PER_FRAME));
@@ -746,7 +830,6 @@ export async function runRenderPipeline(
       }
     }
 
-    const georgianWavPath = resolveSafeChildPath(job.dir, 'georgian_only_synced.wav');
     writeStereo44kWav(georgianWavPath, finalPcmChunks);
     job.outputWavPath = georgianWavPath;
     job.placedSegments = placedSegments;
@@ -808,13 +891,27 @@ export async function runRenderPipeline(
       'utf8',
     );
     job.outputJsonPath = syncJsonPath;
+    }
 
-    // Step 5: Background Music Preservation / Vocal Removal
+    // Step 5: Background Music Preservation / Original Ducking / Vocal Removal
     let bgWavPath: string | undefined;
     job.outputBgMp3Path = undefined;
     const hasOriginalAudio = Boolean(job.originalAudioPath && fs.existsSync(job.originalAudioPath));
 
-    if (req.mixMode === 'keep_music_free') {
+    if (req.mixMode === 'duck_original') {
+      if (hasOriginalAudio) {
+        addJobLog(
+          job,
+          'ორიგინალი აუდიოს შენარჩუნება ავტო-დაქინგით (საუბრისას ორიგინალი ავტომატურად ჩაიწევს)...',
+        );
+        setJobProgress(job, 80);
+        const origWav = resolveSafeChildPath(job.dir, 'bg_music_extracted.wav');
+        await convertAudioToStereo44kWav(job.originalAudioPath!, origWav);
+        bgWavPath = origWav;
+      } else {
+        addJobLog(job, 'საწყის ვიდეოს აუდიო არ აქვს — გამოიყენება მხოლოდ პირადი ხმა.');
+      }
+    } else if (req.mixMode === 'keep_music_free') {
       if (hasOriginalAudio) {
         addJobLog(
           job,
@@ -925,24 +1022,49 @@ export async function runRenderPipeline(
       );
 
       const outMp4Path = resolveSafeChildPath(job.dir, 'dubbed_ka.mp4');
+      const hasBranding =
+        Boolean(job.watermarkPath && fs.existsSync(job.watermarkPath)) ||
+        Boolean(job.introVideoPath && fs.existsSync(job.introVideoPath)) ||
+        Boolean(job.outroVideoPath && fs.existsSync(job.outroVideoPath));
+      const baseMuxPath = hasBranding
+        ? resolveSafeChildPath(job.dir, 'dubbed_ka_base.mp4')
+        : outMp4Path;
+
       const muxResult = await mixAndMuxFinalVideo({
         sourceVideoPath: job.sourcePath!,
         georgianWavPath: georgianWavPath,
         bgWavPath,
         musicVolume,
         videoDuration: job.duration,
-        outputMp4Path: outMp4Path,
+        outputMp4Path: baseMuxPath,
         targetLang: req.targetLang || job.targetLang || 'ka',
         masteringPreset,
         onLog: (m) => addJobLog(job, m),
       });
+
+      if (hasBranding) {
+        setJobProgress(job, 94, 'rendering');
+        await applyVideoBrandingAndClips({
+          mainMp4Path: baseMuxPath,
+          outputMp4Path: outMp4Path,
+          workDir: job.dir,
+          watermarkPath: job.watermarkPath,
+          watermarkPosition: req.watermarkPosition || 'top_right',
+          watermarkOpacity: req.watermarkOpacity ?? 0.85,
+          watermarkScale: req.watermarkScale ?? 0.14,
+          introVideoPath: job.introVideoPath,
+          outroVideoPath: job.outroVideoPath,
+          onLog: (m) => addJobLog(job, m),
+        });
+        fs.rmSync(baseMuxPath, { force: true });
+      }
 
       const outStat = fs.statSync(outMp4Path);
       if (outStat.size <= 4096) {
         throw new Error('საბოლოო MP4 ფაილი დაზიანებულია ან ცარიელია.');
       }
 
-      job.videoTranscoded = muxResult.videoTranscoded;
+      job.videoTranscoded = hasBranding ? true : muxResult.videoTranscoded;
       job.sourceVideoCodec = muxResult.sourceVideoCodec;
       job.sourcePixFmt = muxResult.sourcePixFmt;
       job.outputMp4Path = outMp4Path;

@@ -7,6 +7,7 @@ import type {
   MasteringPresetId,
   PlacedSegment,
   Segment,
+  SegmentRecordingMeta,
   TargetLanguageCode,
 } from '../src/shared/dubsync.ts';
 import { isSafeJobId, resolveSafeChildPath } from './security.ts';
@@ -40,6 +41,10 @@ export interface Job {
   originalAudioPath?: string;
   customBgPath?: string;
   customBgName?: string;
+  personalVoicePath?: string;
+  personalVoiceName?: string;
+  personalVoiceDuration?: number;
+  segmentAudioPaths: Record<number, { path: string; name: string; durationSec: number; uploadedAtMs: number }>;
   segments: Segment[];
   placedSegments: PlacedSegment[];
   outputMp4Path?: string;
@@ -52,6 +57,12 @@ export interface Job {
   outputVttPath?: string;
   outputAssPath?: string;
   outputJsonPath?: string;
+  watermarkPath?: string;
+  watermarkName?: string;
+  introVideoPath?: string;
+  introVideoName?: string;
+  outroVideoPath?: string;
+  outroVideoName?: string;
   videoTranscoded?: boolean;
   sourceVideoCodec?: string;
   sourcePixFmt?: string;
@@ -117,6 +128,7 @@ export function createJob(sourceName?: string, targetLang: TargetLanguageCode = 
     audioChannels: 2,
     sourceName,
     targetLang,
+    segmentAudioPaths: {},
     segments: [],
     placedSegments: [],
   };
@@ -147,6 +159,18 @@ export function setJobProgress(job: Job, progress: number, status?: JobStatus): 
 }
 
 export function serializeJobStatus(job: Job): JobStatusResponse {
+  const segmentRecordings: Record<number, SegmentRecordingMeta> = {};
+  for (const [segIdStr, meta] of Object.entries(job.segmentAudioPaths || {})) {
+    const segId = Number(segIdStr);
+    if (Number.isInteger(segId) && segId > 0 && meta?.path && fs.existsSync(meta.path)) {
+      segmentRecordings[segId] = {
+        durationSec: meta.durationSec,
+        name: meta.name,
+        uploadedAtMs: meta.uploadedAtMs,
+      };
+    }
+  }
+
   return {
     jobId: job.id,
     status: job.status,
@@ -162,6 +186,10 @@ export function serializeJobStatus(job: Job): JobStatusResponse {
     placedSegments: job.placedSegments,
     hasCustomBg: Boolean(job.customBgPath && fs.existsSync(job.customBgPath)),
     customBgName: job.customBgName,
+    hasPersonalVoice: Boolean(job.personalVoicePath && fs.existsSync(job.personalVoicePath)),
+    personalVoiceName: job.personalVoiceName,
+    personalVoiceDuration: job.personalVoiceDuration,
+    segmentRecordings,
     hasSource: Boolean(job.sourcePath && fs.existsSync(job.sourcePath)),
     hasMp4: Boolean(job.outputMp4Path && fs.existsSync(job.outputMp4Path)),
     hasMp3: Boolean(job.outputMp3Path && fs.existsSync(job.outputMp3Path)),
@@ -174,6 +202,12 @@ export function serializeJobStatus(job: Job): JobStatusResponse {
     hasVtt: Boolean(job.outputVttPath && fs.existsSync(job.outputVttPath)),
     hasAss: Boolean(job.outputAssPath && fs.existsSync(job.outputAssPath)),
     hasJson: Boolean(job.outputJsonPath && fs.existsSync(job.outputJsonPath)),
+    hasWatermark: Boolean(job.watermarkPath && fs.existsSync(job.watermarkPath)),
+    watermarkName: job.watermarkName,
+    hasIntroVideo: Boolean(job.introVideoPath && fs.existsSync(job.introVideoPath)),
+    introVideoName: job.introVideoName,
+    hasOutroVideo: Boolean(job.outroVideoPath && fs.existsSync(job.outroVideoPath)),
+    outroVideoName: job.outroVideoName,
     videoTranscoded: job.videoTranscoded,
     sourceVideoCodec: job.sourceVideoCodec,
     sourcePixFmt: job.sourcePixFmt,

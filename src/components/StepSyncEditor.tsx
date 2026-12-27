@@ -10,6 +10,7 @@ import {
   Mic,
   Play,
   Plus,
+  Redo2,
   RefreshCw,
   RotateCcw,
   Scissors,
@@ -18,7 +19,10 @@ import {
   Square,
   Subtitles,
   Trash2,
+  Undo2,
+  Users,
   Volume2,
+  Wand2,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ElevenLabsState } from '../hooks/useElevenLabs';
@@ -29,6 +33,8 @@ import {
   buildExternalDurationFitPrompt,
   formatTimecode,
   getSegmentFitInfo,
+  getVoiceForProfileAndLanguage,
+  getVoiceProfileSpec,
   isRtlText,
   segmentsToSrt,
   type DurationFitMeasureMode,
@@ -40,9 +46,11 @@ import {
   type ParseDurationFitImportResult,
   type Segment,
   type SegmentEmotion,
+  type SegmentRecordingMeta,
   type SpeakerChannel,
   type TargetLanguageCode,
   type UiLanguageCode,
+  type VoiceProfileId,
 } from '../shared/dubsync';
 import { safeFetchJson } from '../utils/safeFetch';
 import { DurationFitPanel } from './DurationFitPanel';
@@ -64,6 +72,15 @@ interface StepSyncEditorProps {
   uiLang: UiLanguageCode;
   glossaryRules?: GlossaryRule[];
   onRecordSegment?: (seg: Segment) => void;
+  segmentRecordings?: Record<number, SegmentRecordingMeta>;
+  onDeleteSegmentRecording?: (segmentId: number) => Promise<void>;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  externalSeekSec?: number | null;
+  onTimeUpdate?: (sec: number) => void;
+  onApplySpeakerChannels?: (channels: SpeakerChannel[]) => void;
 }
 
 type StatusFilter = 'all' | 'overflow' | 'tight' | 'under' | 'digits';
@@ -92,6 +109,15 @@ export function StepSyncEditor({
   uiLang,
   glossaryRules,
   onRecordSegment,
+  segmentRecordings,
+  onDeleteSegmentRecording,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  externalSeekSec,
+  onTimeUpdate,
+  onApplySpeakerChannels,
 }: StepSyncEditorProps) {
   const t = getUiText(uiLang);
   const secUnit = uiLang === 'en' ? 's' : uiLang === 'ru' ? 'с' : 'წმ';
@@ -101,6 +127,59 @@ export function StepSyncEditor({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [subtitlePosition, setSubtitlePosition] = useState<'below' | 'top'>('below');
+  const lastExternalSeekRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (externalSeekSec == null || !Number.isFinite(externalSeekSec)) return;
+    if (lastExternalSeekRef.current === externalSeekSec) return;
+    lastExternalSeekRef.current = externalSeekSec;
+    if (videoRef.current && Math.abs(videoRef.current.currentTime - externalSeekSec) > 0.25) {
+      videoRef.current.currentTime = Math.max(0, externalSeekSec);
+    }
+    setCurrentTime(Math.max(0, externalSeekSec));
+  }, [externalSeekSec]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.code === 'Space' && videoRef.current) {
+        e.preventDefault();
+        if (videoRef.current.paused) {
+          void videoRef.current.play().catch(() => {});
+        } else {
+          videoRef.current.pause();
+        }
+      } else if ((e.key === '[' || e.key === ']') && segments.length > 0) {
+        e.preventDefault();
+        const idx = segments.findIndex((s) => currentTime >= s.start - 0.05 && currentTime <= s.end + 0.05);
+        const targetIdx =
+          e.key === ']'
+            ? Math.min(segments.length - 1, idx < 0 ? 0 : idx + 1)
+            : Math.max(0, idx <= 0 ? 0 : idx - 1);
+        const seg = segments[targetIdx];
+        if (seg) {
+          if (videoRef.current) videoRef.current.currentTime = seg.start;
+          setCurrentTime(seg.start);
+          setSelectedId(seg.id);
+          onTimeUpdate?.(seg.start);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, segments, currentTime, onTimeUpdate]);
 
   // AI Duration Fitting & External Copy/Import State
   const [measureMode, setMeasureMode] = useState<DurationFitMeasureMode>('edge_tts');
@@ -110,6 +189,131 @@ export function StepSyncEditor({
   const [undoMap, setUndoMap] = useState<Map<number, SegmentUndoEntry>>(() => new Map());
   const [fittingSegId, setFittingSegId] = useState<number | null>(null);
   const [copiedSegId, setCopiedSegId] = useState<number | null>(null);
+  const [diarizing, setDiarizing] = useState(false);
+  const [directingEmotions, setDirectingEmotions] = useState(false);
+
+  const handleAutoDiarizeSpeakers = async () => {
+    if (diarizing || segments.length === 0) return;
+    setDiarizing(true);
+    try {
+      const data = await safeFetchJson<{
+        ok: boolean;
+        speakers: Array<{ channelId: string; name: string; voiceProfile: VoiceProfileId }>;
+        assignments: Array<{
+          id: number;
+          channelId: string;
+          speaker: string;
+          voiceProfile: VoiceProfileId;
+        }>;
+      }>('/api/ai/diarize-speakers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          segments: segments.map((s) => ({
+            id: s.id,
+            start: s.start,
+            end: s.end,
+            original: s.original,
+            text: s.text,
+          })),
+          targetLang,
+        }),
+      });
+
+      const CHANNEL_COLORS = ['#0d9488', '#d97706', '#4f46e5', '#db2777'];
+      if (onApplySpeakerChannels && Array.isArray(data.speakers) && data.speakers.length > 0) {
+        const nextChannels: SpeakerChannel[] = data.speakers.map((sp, idx) => {
+          const existing = speakerChannels.find((c) => c.id === sp.channelId);
+          const vpSpec = getVoiceProfileSpec(sp.voiceProfile);
+          const langVoice = getVoiceForProfileAndLanguage(sp.voiceProfile, targetLang);
+          if (existing) {
+            return {
+              ...existing,
+              name: sp.name || existing.name,
+              voiceProfile: sp.voiceProfile,
+              voice: existing.ttsEngine === 'edge' ? langVoice : existing.voice,
+              rate: vpSpec.defaultRate,
+              pitch: vpSpec.defaultPitch,
+            };
+          }
+          return {
+            id: sp.channelId,
+            name: sp.name || `სპიკერი ${idx + 1}`,
+            color: CHANNEL_COLORS[idx % CHANNEL_COLORS.length],
+            ttsEngine: 'edge',
+            voice: langVoice,
+            voiceProfile: sp.voiceProfile,
+            rate: vpSpec.defaultRate,
+            pitch: vpSpec.defaultPitch,
+            volume: 1,
+            muted: false,
+          };
+        });
+        onApplySpeakerChannels(nextChannels);
+      }
+
+      const byId = new Map((data.assignments || []).map((a) => [Number(a.id), a]));
+      const updated = segments.map((seg) => {
+        const hit = byId.get(seg.id);
+        if (!hit) return seg;
+        return {
+          ...seg,
+          channelId: hit.channelId,
+          speaker: hit.speaker,
+          voiceProfile: hit.voiceProfile,
+        };
+      });
+      onChangeSegments(updated);
+      onNotify?.(
+        `AI-მ გამოყო ${data.speakers?.length || 1} მოსაუბრე და გადაანაწილა ${byId.size} ფრაზაზე.`,
+      );
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'მოსაუბრეების ავტო-გარჩევა ვერ მოხერხდა.',
+      );
+    } finally {
+      setDiarizing(false);
+    }
+  };
+
+  const handleAutoDirectEmotions = async () => {
+    if (directingEmotions || segments.length === 0) return;
+    setDirectingEmotions(true);
+    try {
+      const data = await safeFetchJson<{
+        ok: boolean;
+        items: Array<{ id: number; emotion: SegmentEmotion; pauseAfterMs: number }>;
+      }>('/api/ai/direct-emotions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          segments: segments.map((s) => ({
+            id: s.id,
+            text: s.text,
+            original: s.original,
+          })),
+        }),
+      });
+      const byId = new Map((data.items || []).map((i) => [Number(i.id), i]));
+      const updated = segments.map((seg) => {
+        const hit = byId.get(seg.id);
+        if (!hit) return seg;
+        return {
+          ...seg,
+          emotion: hit.emotion,
+          pauseAfterMs: hit.pauseAfterMs,
+        };
+      });
+      onChangeSegments(updated);
+      onNotify?.(`AI რეჟისორმა დააყენა ემოციები და ბუნებრივი პაუზები (${byId.size} ფრაზა).`);
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'ემოციების AI რეჟისურა ვერ მოხერხდა.',
+      );
+    } finally {
+      setDirectingEmotions(false);
+    }
+  };
 
   // Per-line TTS preview cache & playback state
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -146,6 +350,24 @@ export function StepSyncEditor({
       return;
     }
     stopPreviewAudio();
+
+    const personalRec = segmentRecordings?.[seg.id];
+    if (personalRec && !forceRegen) {
+      const recUrl = `/api/jobs/${encodeURIComponent(jobId)}/segment-audio/${seg.id}?t=${personalRec.uploadedAtMs}`;
+      const player = new Audio(recUrl);
+      previewAudioRef.current = player;
+      setPreviewPlayingId(seg.id);
+      player.onended = () => setPreviewPlayingId(null);
+      player.onerror = () => {
+        setPreviewPlayingId(null);
+        onNotify?.('პირადი ჩანაწერის დაკვრა ვერ მოხერხდა.');
+      };
+      void player.play().catch(() => {
+        setPreviewPlayingId(null);
+        onNotify?.('ბრაუზერმა დაბლოკა ავტო-დაკვრა — დააჭირეთ თავიდან.');
+      });
+      return;
+    }
 
     const ch =
       speakerChannels.find((c) => c.id === (seg.channelId || speakerChannels[0]?.id)) ||
@@ -627,10 +849,65 @@ export function StepSyncEditor({
         <div className="flex flex-wrap items-center gap-1.5">
           {isOpen && (
             <>
+              {(onUndo || onRedo) && (
+                <div className="inline-flex items-center rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#0d1118] overflow-hidden">
+                  <button
+                    type="button"
+                    disabled={!canUndo}
+                    onClick={onUndo}
+                    title="უკან დაბრუნება (Ctrl+Z)"
+                    className="inline-flex items-center justify-center px-2 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="h-4 w-px bg-slate-900/10 dark:bg-white/10" />
+                  <button
+                    type="button"
+                    disabled={!canRedo}
+                    onClick={onRedo}
+                    title="წინ დაბრუნება (Ctrl+Shift+Z)"
+                    className="inline-flex items-center justify-center px-2 py-1.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  >
+                    <Redo2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+              {segments.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    disabled={diarizing || directingEmotions}
+                    onClick={() => void handleAutoDiarizeSpeakers()}
+                    title="AI ამოიცნობს განსხვავებულ მოსაუბრეებს და ავტომატურად გადაანაწილებს სხვადასხვა ხმაზე"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-teal-600/35 dark:border-teal-400/30 bg-teal-500/10 px-2.5 py-1.5 text-xs font-medium text-teal-800 dark:text-teal-300 hover:bg-teal-500/20 disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    {diarizing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Users className="h-3.5 w-3.5" />
+                    )}
+                    <span>მოსაუბრეები (AI)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={directingEmotions || diarizing}
+                    onClick={() => void handleAutoDirectEmotions()}
+                    title="AI დააყენებს ემოციურ ინტონაციებს და ბუნებრივ პაუზებს თითოეულ ფრაზაზე"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-600/35 dark:border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    {directingEmotions ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Wand2 className="h-3.5 w-3.5" />
+                    )}
+                    <span>ემოციები (AI)</span>
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={addSegment}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-slate-900/25 dark:hover:border-white/20 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#0d1118] px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-slate-900/25 dark:hover:border-white/20 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>{t.editor.newSegment}</span>
@@ -638,7 +915,7 @@ export function StepSyncEditor({
               <button
                 type="button"
                 onClick={handleExportJson}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-slate-900/25 dark:hover:border-white/20 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#0d1118] px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-slate-900/25 dark:hover:border-white/20 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>JSON</span>
@@ -646,7 +923,7 @@ export function StepSyncEditor({
               <button
                 type="button"
                 onClick={handleExportSrt}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-slate-900/25 dark:hover:border-white/20 hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#0d1118] px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-slate-900/25 dark:hover:border-white/20 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>SRT</span>
@@ -683,7 +960,11 @@ export function StepSyncEditor({
                         src={`/api/file/${jobId}/source`}
                         controls
                         playsInline
-                        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                        onTimeUpdate={(e) => {
+                          const tSec = e.currentTarget.currentTime;
+                          setCurrentTime(tSec);
+                          onTimeUpdate?.(tSec);
+                        }}
                         className="max-h-[380px] w-full object-contain"
                       />
                     ) : (
@@ -954,14 +1235,14 @@ export function StepSyncEditor({
                   <button
                     type="button"
                     onClick={() => assignAllToChannel(speakerChannels[0].id)}
-                    className="rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#080b12] px-2 py-1 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-slate-900 dark:text-slate-100 cursor-pointer"
+                    className="rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#080b12] px-2 py-1 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#b8862d]/40 dark:hover:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-[#f4d794] cursor-pointer"
                   >
                     {t.editor.allToCh1}
                   </button>
                   <button
                     type="button"
                     onClick={assignAlternateDialogue}
-                    className="rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#080b12] px-2 py-1 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-slate-900 dark:text-slate-100 cursor-pointer"
+                    className="rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-white dark:bg-[#080b12] px-2 py-1 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#b8862d]/40 dark:hover:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-[#f4d794] cursor-pointer"
                   >
                     {t.editor.dialogueAlt}
                   </button>
@@ -976,14 +1257,29 @@ export function StepSyncEditor({
           {/* Segment Rows */}
           <div className="max-h-[540px] divide-y divide-slate-900/[0.07] dark:divide-white/[0.06] overflow-y-auto">
             {filteredSegments.length === 0 ? (
-              <div className="px-6 py-10 text-center text-sm text-slate-500">
-                {t.editor.emptyFiltered}
+              <div className="px-6 py-10 text-center space-y-3">
+                <p className="text-sm text-slate-600 dark:text-slate-400">
+                  {segments.length === 0
+                    ? 'სეგმენტები ცარიელია — მთლიანი პირადი ხმის ბილიკი შეგიძლიათ პირდაპირ ქვემოთ (ნაბიჯი 03) დაადოთ, ან დაამატოთ ცალკეული ფრაზები მიკროფონით ჩასაწერად.'
+                    : t.editor.emptyFiltered}
+                </p>
+                {segments.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={addSegment}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#b8862d]/40 dark:border-[#d4a853]/35 bg-[#d4a853]/12 px-3.5 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100 hover:bg-[#d4a853]/20 transition-colors cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>ახალი ფრაზის დამატება</span>
+                  </button>
+                )}
               </div>
             ) : (
               filteredSegments.map((seg) => {
                 const info = fitStats.map.get(seg.id) || getSegmentFitInfo(seg);
                 const isCurrent = activeSegment?.id === seg.id || selectedId === seg.id;
                 const rtlOriginal = isRtlText(seg.original);
+                const personalRec = segmentRecordings?.[seg.id];
 
                 const shortLabel =
                   uiLang === 'en' ? 'Short' : uiLang === 'ru' ? 'Коротко' : 'მოკლე';
@@ -1078,6 +1374,14 @@ export function StepSyncEditor({
                           </span>
                           <span aria-hidden="true">·</span>
                           <span className={`font-medium ${statusColor}`}>{statusText}</span>
+                          {personalRec && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                                პირადი ხმა {personalRec.durationSec.toFixed(1)}{secUnit}
+                              </span>
+                            </>
+                          )}
                           {undoInfo && (
                             <span className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300">
                               AI: {undoInfo.beforeSec.toFixed(2)}→{undoInfo.afterSec.toFixed(2)}
@@ -1140,13 +1444,19 @@ export function StepSyncEditor({
                             <Volume2 className="h-3 w-3" />
                           )}
                           <span>
-                            {previewPlayingId === seg.id ? 'სტოპ' : 'მოსმენა'}
-                            {previewDurations.has(seg.id)
-                              ? ` · ${previewDurations.get(seg.id)!.toFixed(1)}${secUnit}`
-                              : ''}
+                            {previewPlayingId === seg.id
+                              ? 'სტოპ'
+                              : personalRec
+                                ? 'ჩანაწერი'
+                                : 'მოსმენა'}
+                            {personalRec
+                              ? ` · ${personalRec.durationSec.toFixed(1)}${secUnit}`
+                              : previewDurations.has(seg.id)
+                                ? ` · ${previewDurations.get(seg.id)!.toFixed(1)}${secUnit}`
+                                : ''}
                           </span>
                         </button>
-                        {previewDurations.has(seg.id) && (
+                        {previewDurations.has(seg.id) && !personalRec && (
                           <button
                             type="button"
                             disabled={previewLoadingId === seg.id}
@@ -1167,10 +1477,32 @@ export function StepSyncEditor({
                               e.stopPropagation();
                               onRecordSegment(seg);
                             }}
-                            className="inline-flex items-center rounded-md border border-slate-900/10 dark:border-white/[0.09] px-1.5 py-1 text-xs text-slate-600 dark:text-slate-400 hover:text-rose-500 hover:border-rose-500/40 cursor-pointer"
-                            title="მიკროფონით ჩაწერა ამ ფრაზისთვის"
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                              personalRec
+                                ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                                : 'border-slate-900/10 dark:border-white/[0.09] text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-500/40'
+                            }`}
+                            title={
+                              personalRec
+                                ? 'პირადი ჩანაწერის ხელახლა ჩაწერა ან შეცვლა'
+                                : 'მიკროფონით ჩაწერა ამ ფრაზისთვის'
+                            }
                           >
                             <Mic className="h-3 w-3" />
+                            {personalRec && <span>გადაწერა</span>}
+                          </button>
+                        )}
+                        {personalRec && onDeleteSegmentRecording && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void onDeleteSegmentRecording(seg.id);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-900/10 dark:border-white/[0.09] px-1.5 py-1 text-xs text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-500/40 cursor-pointer"
+                            title="პირადი ჩანაწერის წაშლა და TTS-ზე დაბრუნება"
+                          >
+                            <RotateCcw className="h-3 w-3" />
                           </button>
                         )}
                         {health?.geminiConfigured && (
@@ -1204,7 +1536,7 @@ export function StepSyncEditor({
                             e.stopPropagation();
                             void handleCopySinglePrompt(seg.id);
                           }}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-600 dark:text-slate-400 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] hover:text-zinc-900 dark:hover:text-slate-900 dark:text-slate-100 transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-600 dark:text-slate-400 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.06] hover:text-zinc-900 dark:hover:text-[#f4d794] transition-colors cursor-pointer"
                           title={
                             uiLang === 'en'
                               ? 'Copy external AI prompt for this phrase'

@@ -1412,7 +1412,7 @@ export function MyVoicesView({
                   </button>
 
                   {testAudioUrl && (
-                    <audio src={testAudioUrl} controls className="h-9 flex-1 min-w-[200px]" />
+                    <audio src={testAudioUrl} controls className="h-9 w-full sm:flex-1 sm:min-w-[200px] max-w-full" />
                   )}
                 </div>
 

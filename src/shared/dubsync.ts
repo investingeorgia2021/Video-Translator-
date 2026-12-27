@@ -662,9 +662,16 @@ export type JobStatus =
   | 'error';
 
 export type TtsEngine = 'edge' | 'gtts' | 'gemini' | 'elevenlabs';
-export type MixMode = 'keep_music_free' | 'pure_georgian' | 'custom_bg_or_ai';
-export type PrepareMode = 'json_direct' | 'ai_auto';
+export type MixMode = 'keep_music_free' | 'duck_original' | 'pure_georgian' | 'custom_bg_or_ai';
+export type PrepareMode = 'json_direct' | 'ai_auto' | 'personal_voice';
+export type VoiceSourceMode = 'segments' | 'personal_track';
 export type AudioTimingMode = 'timecoded' | 'sequential';
+
+export interface SegmentRecordingMeta {
+  durationSec: number;
+  name: string;
+  uploadedAtMs: number;
+}
 
 export type UserPlan = 'free' | 'pro' | 'agency';
 export type UserRole = 'user' | 'admin';
@@ -855,6 +862,10 @@ export interface JobStatusResponse {
   placedSegments: PlacedSegment[];
   hasCustomBg: boolean;
   customBgName?: string;
+  hasPersonalVoice?: boolean;
+  personalVoiceName?: string;
+  personalVoiceDuration?: number;
+  segmentRecordings?: Record<number, SegmentRecordingMeta>;
   hasSource: boolean;
   hasMp4: boolean;
   hasMp3: boolean;
@@ -867,6 +878,12 @@ export interface JobStatusResponse {
   hasVtt?: boolean;
   hasAss?: boolean;
   hasJson: boolean;
+  hasWatermark?: boolean;
+  watermarkName?: string;
+  hasIntroVideo?: boolean;
+  introVideoName?: string;
+  hasOutroVideo?: boolean;
+  outroVideoName?: string;
   videoTranscoded?: boolean;
   sourceVideoCodec?: string;
   sourcePixFmt?: string;
@@ -874,6 +891,17 @@ export interface JobStatusResponse {
   ttsCacheHits?: number;
   ttsCacheTotal?: number;
   renderCompletedAt?: number;
+}
+
+export type WatermarkPosition = 'top_right' | 'top_left' | 'bottom_right' | 'bottom_left';
+
+export interface ViralClipSuggestion {
+  id: string;
+  title: string;
+  hookReason: string;
+  startSec: number;
+  endSec: number;
+  score: number;
 }
 
 export type MasteringPresetId = 'broadcast_14' | 'reels_punch' | 'podcast_warm' | 'raw_none';
@@ -885,6 +913,7 @@ export interface SubtitleStyleOptions {
   size: SubtitleBurnSize;
   position: SubtitleBurnPosition;
   style: SubtitleBurnStyle;
+  bilingual?: boolean;
 }
 
 export type DurationFitMeasureMode = 'edge_tts' | 'fast_chars' | 'active_tts';
@@ -976,6 +1005,14 @@ export interface RenderRequest {
   masteringPreset?: MasteringPresetId;
   targetLang?: TargetLanguageCode;
   glossaryRules?: GlossaryRule[];
+  voiceSourceMode?: VoiceSourceMode;
+  watermarkPosition?: WatermarkPosition;
+  watermarkOpacity?: number; // 0.2 to 1.0
+  watermarkScale?: number; // 0.08 to 0.28 of video width
+  personalVoiceOffsetSec?: number;
+  personalVoiceVolume?: number;
+  personalVoiceDenoise?: boolean;
+  personalVoiceNormalize?: boolean;
 }
 
 export type AudioInputFormat = 'auto' | 'plain_text' | 'json';
@@ -1921,7 +1958,7 @@ function escapeAssText(raw: string): string {
 }
 
 export function segmentsToAss(
-  segments: Array<{ id?: number; start: number; end: number; text: string }>,
+  segments: Array<{ id?: number; start: number; end: number; text: string; original?: string }>,
   opts?: {
     playResX?: number;
     playResY?: number;
@@ -1936,6 +1973,7 @@ export function segmentsToAss(
   const sizeOpt: SubtitleBurnSize = opts?.style?.size || 'medium';
   const posOpt: SubtitleBurnPosition = opts?.style?.position || 'bottom';
   const styleOpt: SubtitleBurnStyle = opts?.style?.style || 'outline';
+  const isBilingual = Boolean(opts?.style?.bilingual);
 
   const baseScale = isVertical ? resX / 1080 : resY / 720;
   const rawFontSize =
@@ -1951,6 +1989,7 @@ export function segmentsToAss(
           ? 54
           : 40;
   const fontSize = Math.max(18, Math.round(rawFontSize * baseScale));
+  const origFontSize = Math.max(14, Math.round(fontSize * 0.72));
   const outlineWidth = styleOpt === 'box' ? Math.max(6, Math.round(10 * baseScale)) : Math.max(2, Math.round(3.2 * baseScale));
   const shadow = styleOpt === 'box' ? 0 : Math.max(1, Math.round(2 * baseScale));
   const borderStyle = styleOpt === 'box' ? 3 : 1;
@@ -1984,7 +2023,13 @@ export function segmentsToAss(
     .map((s) => {
       const start = formatAssTimestamp(s.start);
       const end = formatAssTimestamp(Math.max(s.start + 0.1, s.end));
-      return `Dialogue: 0,${start},${end},Default,,0,0,0,,${escapeAssText(s.text)}`;
+      const mainLine = escapeAssText(s.text);
+      const origLine = isBilingual ? escapeAssText(s.original || '') : '';
+      const payload =
+        origLine && origLine.toLowerCase() !== mainLine.toLowerCase()
+          ? `{\\fs${origFontSize}\\b0\\c&H00D8E2F0&}${origLine}\\N{\\r}${mainLine}`
+          : mainLine;
+      return `Dialogue: 0,${start},${end},Default,,0,0,0,,${payload}`;
     });
 
   return `${header.join('\n')}\n${events.join('\n')}\n`;

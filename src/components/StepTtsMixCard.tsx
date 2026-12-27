@@ -3,7 +3,12 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Film,
+  Headphones,
+  Image as ImageIcon,
+  Layers,
   Loader2,
+  Mic,
   Mic2,
   Music,
   Play,
@@ -42,6 +47,8 @@ import {
   type TtsEngine,
   type UiLanguageCode,
   type VoiceProfileId,
+  type VoiceSourceMode,
+  type WatermarkPosition,
 } from '../shared/dubsync';
 import { safeFetchAudioBlob, type ClientUploadState } from '../utils/safeFetch';
 import { ElevenLabsChannelPanel } from './ElevenLabsChannelPanel';
@@ -61,6 +68,14 @@ export interface TtsMixSettings {
   strictSync: boolean;
   embedSubtitles: boolean;
   masteringPreset: MasteringPresetId;
+  voiceSourceMode: VoiceSourceMode;
+  personalVoiceOffsetSec: number;
+  personalVoiceVolume: number;
+  personalVoiceDenoise: boolean;
+  personalVoiceNormalize: boolean;
+  watermarkPosition?: WatermarkPosition;
+  watermarkOpacity?: number;
+  watermarkScale?: number;
 }
 
 interface StepTtsMixCardProps {
@@ -78,6 +93,12 @@ interface StepTtsMixCardProps {
   bgUploadState?: ClientUploadState;
   onCancelBgUpload?: () => void;
   onRetryBgUpload?: () => void;
+  onUploadPersonalVoice: (file: File | Blob, name?: string) => Promise<void>;
+  onDeletePersonalVoice: () => Promise<void>;
+  onOpenFullTrackRecorder: () => void;
+  onOpenBrandKits?: () => void;
+  onUploadBrandingAsset?: (kind: 'watermark' | 'intro' | 'outro', file: File) => Promise<void>;
+  onDeleteBrandingAsset?: (kind: 'watermark' | 'intro' | 'outro') => Promise<void>;
   onStartRender: () => Promise<void>;
   isRendering: boolean;
   targetLang: TargetLanguageCode;
@@ -178,6 +199,12 @@ export function StepTtsMixCard({
   bgUploadState,
   onCancelBgUpload,
   onRetryBgUpload,
+  onUploadPersonalVoice,
+  onDeletePersonalVoice,
+  onOpenFullTrackRecorder,
+  onOpenBrandKits,
+  onUploadBrandingAsset,
+  onDeleteBrandingAsset,
   onStartRender,
   isRendering,
   targetLang,
@@ -202,11 +229,21 @@ export function StepTtsMixCard({
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [bgUploading, setBgUploading] = useState(false);
+  const [personalUploading, setPersonalUploading] = useState(false);
+  const [personalDeleting, setPersonalDeleting] = useState(false);
+  const [personalTrackRev, setPersonalTrackRev] = useState(0);
   const [activePreset, setActivePreset] = useState<string | null>('youtube_doc');
   const [selectedChannelId, setSelectedChannelId] = useState<string>(
     speakerChannels[0]?.id || 'ch1',
   );
   const bgInputRef = useRef<HTMLInputElement>(null);
+  const personalInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (job.hasPersonalVoice) {
+      setPersonalTrackRev((r) => r + 1);
+    }
+  }, [job.hasPersonalVoice, job.personalVoiceName, job.personalVoiceDuration]);
 
   useEffect(() => {
     return () => {
@@ -222,6 +259,82 @@ export function StepTtsMixCard({
 
   const selectedChannel =
     speakerChannels.find((c) => c.id === selectedChannelId) || speakerChannels[0];
+
+  // Live 10-Second Mix Audition State (Voice + Ducked Background + Mastering)
+  const [mixPreviewStartSec, setMixPreviewStartSec] = useState<number>(0);
+  const [mixPreviewLoading, setMixPreviewLoading] = useState(false);
+  const [mixPreviewUrl, setMixPreviewUrl] = useState<string | null>(null);
+  const [mixPreviewError, setMixPreviewError] = useState<string | null>(null);
+  const mixPreviewUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (mixPreviewUrlRef.current) {
+        URL.revokeObjectURL(mixPreviewUrlRef.current);
+        mixPreviewUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleRunMixPreview = async () => {
+    if (mixPreviewLoading) return;
+    if (isPersonalTrackMode && !job.hasPersonalVoice) {
+      setMixPreviewError('ჯერ ჩაწერეთ ან ატვირთეთ თქვენი პირადი ხმის ბილიკი.');
+      return;
+    }
+    setMixPreviewLoading(true);
+    setMixPreviewError(null);
+    try {
+      const res = await fetch('/api/mix-preview', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...elevenLabs.getAuthHeaders(),
+        },
+        body: JSON.stringify({
+          jobId: job.jobId,
+          startSec: mixPreviewStartSec,
+          durationSec: 10,
+          voiceSourceMode: settings.voiceSourceMode || 'segments',
+          mixMode: settings.mixMode,
+          musicVolume: settings.musicVolume,
+          vocalSuppression: settings.vocalSuppression,
+          masteringPreset: settings.masteringPreset || 'broadcast_14',
+          personalVoiceOffsetSec: settings.personalVoiceOffsetSec ?? 0,
+          personalVoiceVolume: settings.personalVoiceVolume ?? 1.0,
+          personalVoiceDenoise: Boolean(settings.personalVoiceDenoise),
+          personalVoiceNormalize: Boolean(settings.personalVoiceNormalize),
+          segments,
+          speakerChannels,
+          ttsEngine: selectedChannel?.ttsEngine || settings.ttsEngine,
+          voice: selectedChannel?.voice || settings.voice,
+          rate: selectedChannel?.rate ?? settings.rate,
+          pitch: selectedChannel?.pitch ?? settings.pitch,
+          voiceProfile: selectedChannel?.voiceProfile,
+          customVoiceProfile: selectedChannel?.customVoiceProfile,
+          targetLang,
+          elevenLabs: selectedChannel?.elevenLabs,
+        }),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(errBody?.error || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      if (mixPreviewUrlRef.current) {
+        URL.revokeObjectURL(mixPreviewUrlRef.current);
+      }
+      const nextUrl = URL.createObjectURL(blob);
+      mixPreviewUrlRef.current = nextUrl;
+      setMixPreviewUrl(nextUrl);
+    } catch (err) {
+      setMixPreviewError(
+        err instanceof Error ? err.message : '10 წამიანი მიქსის მოსმენა ვერ მოხერხდა.',
+      );
+    } finally {
+      setMixPreviewLoading(false);
+    }
+  };
 
   const estimatedElevenLabsChars = useMemo(() => {
     const chMap = new Map(speakerChannels.map((c) => [c.id, c]));
@@ -434,6 +547,30 @@ export function StepTtsMixCard({
     }
   };
 
+  const handlePersonalFileSelect = async (file: File | undefined) => {
+    if (!file) return;
+    setPersonalUploading(true);
+    try {
+      await onUploadPersonalVoice(file, file.name);
+      setPersonalTrackRev((r) => r + 1);
+    } finally {
+      setPersonalUploading(false);
+    }
+  };
+
+  const handlePersonalDelete = async () => {
+    setPersonalDeleting(true);
+    try {
+      await onDeletePersonalVoice();
+    } finally {
+      setPersonalDeleting(false);
+    }
+  };
+
+  const isPersonalTrackMode = settings.voiceSourceMode === 'personal_track';
+  const recordedSegCount = Object.keys(job.segmentRecordings || {}).length;
+  const secUnit = uiLang === 'en' ? 's' : uiLang === 'ru' ? 'с' : 'წმ';
+
   const suppressionLabel =
     settings.vocalSuppression <= 0.04
       ? t.mixer.suppressionStrong
@@ -442,7 +579,7 @@ export function StepTtsMixCard({
         : t.mixer.suppressionSoft;
 
   const ch1 = speakerChannels[0];
-  const voiceShortName =
+  const baseTtsShortName =
     settings.ttsEngine === 'elevenlabs'
       ? `ElevenLabs (${ch1?.elevenLabs?.voiceName || settings.voice || 'Voice'})`
       : settings.ttsEngine === 'gtts'
@@ -453,12 +590,22 @@ export function StepTtsMixCard({
             ? `Edge ${targetLangSpec.femaleVoiceLabel}`
             : `Edge ${targetLangSpec.maleVoiceLabel}`;
 
+  const voiceShortName = isPersonalTrackMode
+    ? job.hasPersonalVoice
+      ? `პირადი ხმა (${job.personalVoiceDuration ? `${job.personalVoiceDuration.toFixed(1)}${secUnit}` : 'ბილიკი'})`
+      : 'პირადი ხმა (ატვირთეთ ან ჩაწერეთ)'
+    : recordedSegCount > 0
+      ? `${baseTtsShortName} + ${recordedSegCount} ფრაზა (Mic)`
+      : baseTtsShortName;
+
   const mixChainLabel =
     settings.mixMode === 'pure_georgian'
       ? `${t.mixer.mixPureDub} (${targetLangSpec.code.toUpperCase()})`
-      : settings.mixMode === 'custom_bg_or_ai'
-        ? `Custom/AI + Ducking (${Math.round(settings.musicVolume * 100)}%)`
-        : `FFmpeg + Ducking (${Math.round(settings.musicVolume * 100)}%)`;
+      : settings.mixMode === 'duck_original'
+        ? `Auto-Ducking · ორიგინალი ${Math.round(settings.musicVolume * 100)}%`
+        : settings.mixMode === 'custom_bg_or_ai'
+          ? `Custom/AI + Ducking (${Math.round(settings.musicVolume * 100)}%)`
+          : `FFmpeg + Ducking (${Math.round(settings.musicVolume * 100)}%)`;
 
   return (
     <section id="section-tts" className="studio-panel overflow-hidden rounded-2xl">
@@ -501,7 +648,66 @@ export function StepTtsMixCard({
 
       {isOpen && (
         <>
-          {/* One-Click Studio Mastering Presets Strip */}
+          {/* Voice Source Switcher: Segments (TTS + Per-Phrase Mic) vs Full Personal Voice Track */}
+          <div className="border-b border-slate-900/10 dark:border-white/[0.06] bg-slate-50/90 dark:bg-[#080c15] px-4 py-3.5 sm:px-6">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-slate-800 dark:text-slate-200">
+              <span className="inline-flex items-center gap-1.5">
+                <Mic className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                <span>გახმოვანების ხმის წყარო</span>
+              </span>
+              <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                {isPersonalTrackMode
+                  ? job.hasPersonalVoice
+                    ? `მიბმულია · ${(job.personalVoiceDuration || 0).toFixed(1)}${secUnit}`
+                    : 'აუდიო ასარჩევია'
+                  : `${segments.length} ფრაზა${recordedSegCount > 0 ? ` · ${recordedSegCount} პირადი ხმით` : ''}`}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => handleManualChange({ voiceSourceMode: 'segments' })}
+                className={`rounded-xl border px-3.5 py-2.5 text-left transition-all cursor-pointer ${
+                  !isPersonalTrackMode
+                    ? 'border-[#b8862d]/45 dark:border-[#d4a853]/40 bg-[#d4a853]/12 text-slate-900 dark:text-slate-50'
+                    : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#0a0f1a] text-slate-700 dark:text-slate-300 hover:border-slate-900/20 dark:hover:border-white/15'
+                }`}
+              >
+                <div className="text-xs font-semibold">
+                  სეგმენტებით გახმოვანება (TTS + მიკროფონი)
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  თითოეულ ფრაზაზე TTS ან თქვენი ჩაწერილი ხმა (ნაბიჯი 02-დან)
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  handleManualChange({
+                    voiceSourceMode: 'personal_track',
+                    mixMode:
+                      settings.mixMode === 'keep_music_free' ? 'duck_original' : settings.mixMode,
+                  })
+                }
+                className={`rounded-xl border px-3.5 py-2.5 text-left transition-all cursor-pointer ${
+                  isPersonalTrackMode
+                    ? 'border-emerald-500/45 bg-emerald-500/10 text-slate-900 dark:text-slate-50'
+                    : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#0a0f1a] text-slate-700 dark:text-slate-300 hover:border-slate-900/20 dark:hover:border-white/15'
+                }`}
+              >
+                <div className="text-xs font-semibold">
+                  მთლიანი პირადი ხმის ბილიკი
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  ჩაწერეთ ვიდეოს ყურებისას ან ატვირთეთ MP3/WAV/M4A · AI ხარჯი 0 ₾
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* One-Click Studio Mastering Presets Strip (TTS mode) */}
+          {!isPersonalTrackMode && (
           <div className="border-b border-slate-900/10 dark:border-white/[0.06] bg-slate-100/80 dark:bg-[#090d16]/85 px-4 py-3.5 sm:px-6">
             <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-900 dark:text-slate-100">
               <Sparkles className="h-3.5 w-3.5 shrink-0" />
@@ -528,8 +734,10 @@ export function StepTtsMixCard({
               })}
             </div>
           </div>
+          )}
 
           {/* Multi-Speaker Audio Channels & Studio Mixer Rack */}
+          {!isPersonalTrackMode && (
           <div className="border-b border-slate-900/10 dark:border-white/[0.06] bg-slate-100/70 dark:bg-[#070a11] px-4 py-4 sm:px-6 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
@@ -722,7 +930,7 @@ export function StepTtsMixCard({
                           e.stopPropagation();
                           void handleVoicePreview(ch);
                         }}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2 py-0.5 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-slate-900 dark:text-slate-100 cursor-pointer disabled:opacity-45"
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-2 py-0.5 text-[11px] text-slate-700 dark:text-slate-300 hover:border-[#b8862d]/40 dark:hover:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-[#f4d794] cursor-pointer disabled:opacity-45"
                       >
                         {previewLoading && previewChannelId === ch.id ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -737,11 +945,200 @@ export function StepTtsMixCard({
               })}
             </div>
           </div>
+          )}
 
           {/* Main Mastering Console Grid */}
           <div className="grid grid-cols-1 gap-8 p-4 sm:p-6 lg:grid-cols-12">
-            {/* Left: Active Speaker Channel Voice & TTS Controls */}
+            {/* Left: Personal Voice Track OR Active Speaker Channel Voice & TTS Controls */}
             <div className="space-y-5 lg:col-span-6 min-w-0">
+              {isPersonalTrackMode ? (
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      <Mic className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                      <span>თქვენი პირადი ხმის ბილიკი</span>
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      ჩაწერეთ მიკროფონით ვიდეოს პარალელურად ან ატვირთეთ უკვე ჩაწერილი აუდიო ფაილი (MP3, WAV, M4A, WEBM, OGG).
+                    </p>
+                  </div>
+
+                  <input
+                    ref={personalInputRef}
+                    type="file"
+                    accept="audio/*,.mp3,.wav,.m4a,.webm,.ogg,.flac,.aac"
+                    className="hidden"
+                    onChange={(e) => {
+                      void handlePersonalFileSelect(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={onOpenFullTrackRecorder}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/18 transition-colors cursor-pointer"
+                    >
+                      <Mic className="h-4 w-4 shrink-0" />
+                      <span>ვიდეოსთან ერთად ჩაწერა</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={personalUploading}
+                      onClick={() => personalInputRef.current?.click()}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-900/12 dark:border-white/12 bg-white dark:bg-[#080b12] px-4 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-[#b8862d]/45 dark:hover:border-[#d4a853]/40 transition-colors cursor-pointer disabled:opacity-55"
+                    >
+                      {personalUploading ? (
+                        <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                      ) : (
+                        <Upload className="h-4 w-4 shrink-0" />
+                      )}
+                      <span>{personalUploading ? 'იტვირთება...' : 'აუდიო ფაილის ატვირთვა'}</span>
+                    </button>
+                  </div>
+
+                  {job.hasPersonalVoice ? (
+                    <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/[0.06] p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                          <CheckCircle2 className="h-4 w-4 shrink-0" />
+                          <span className="truncate">
+                            {job.personalVoiceName || 'personal_voice'}
+                          </span>
+                          {job.personalVoiceDuration !== undefined && (
+                            <span className="font-mono text-[11px] tabular-nums text-emerald-700/90 dark:text-emerald-300/80 shrink-0">
+                              · {job.personalVoiceDuration.toFixed(1)}{secUnit}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={personalDeleting}
+                          onClick={() => void handlePersonalDelete()}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 cursor-pointer disabled:opacity-50"
+                        >
+                          {personalDeleting ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3 w-3" />
+                          )}
+                          <span>წაშლა</span>
+                        </button>
+                      </div>
+                      <audio
+                        key={personalTrackRev}
+                        controls
+                        src={`/api/file/${encodeURIComponent(job.jobId)}/personal_voice?v=${personalTrackRev}`}
+                        className="h-9 w-full max-w-full"
+                      />
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-slate-900/15 dark:border-white/15 bg-slate-50/70 dark:bg-[#080b12]/70 px-4 py-4 text-xs text-slate-600 dark:text-slate-400">
+                      პირადი ხმის ბილიკი ჯერ არ არის მიბმული. რენდერისთვის ჩაწერეთ ხმა მიკროფონით ან ატვირთეთ აუდიო ფაილი ზემოთ ღილაკებით.
+                    </div>
+                  )}
+
+                  {/* Offset & Volume */}
+                  <div className="grid grid-cols-1 gap-4 border-t border-slate-900/10 dark:border-white/[0.07] pt-4 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="personal-voice-offset"
+                        className="mb-1.5 flex justify-between text-xs"
+                      >
+                        <span className="text-slate-600 dark:text-slate-400">
+                          დაწყების წანაცვლება (წმ)
+                        </span>
+                        <span className="font-mono text-slate-900 dark:text-slate-100 tabular-nums">
+                          +{(settings.personalVoiceOffsetSec || 0).toFixed(1)}{secUnit}
+                        </span>
+                      </label>
+                      <input
+                        id="personal-voice-offset"
+                        type="number"
+                        min={0}
+                        max={Math.max(600, Math.ceil(job.duration || 600))}
+                        step={0.1}
+                        value={settings.personalVoiceOffsetSec ?? 0}
+                        onChange={(e) =>
+                          handleManualChange({
+                            personalVoiceOffsetSec: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        className="studio-inset w-full rounded-xl px-3 py-2 font-mono text-xs text-slate-900 dark:text-slate-100 tabular-nums focus:border-emerald-500/45 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-1.5 flex justify-between text-xs">
+                        <span className="text-slate-600 dark:text-slate-400">
+                          პირადი ხმის სიმძლავრე
+                        </span>
+                        <span className="font-mono text-slate-900 dark:text-slate-100 tabular-nums">
+                          {Math.round((settings.personalVoiceVolume ?? 1) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.5}
+                        max={1.5}
+                        step={0.05}
+                        value={settings.personalVoiceVolume ?? 1.0}
+                        onChange={(e) =>
+                          handleManualChange({ personalVoiceVolume: Number(e.target.value) })
+                        }
+                        className="studio-range w-full cursor-pointer"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Pre-render voice cleanup toggles */}
+                  <div className="space-y-2.5 border-t border-slate-900/10 dark:border-white/[0.07] pt-4">
+                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      ხმის სტუდიური დამუშავება რენდერამდე
+                    </div>
+                    <label className="flex items-start gap-2.5 rounded-xl border border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] px-3.5 py-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(settings.personalVoiceDenoise)}
+                        onChange={(e) =>
+                          handleManualChange({ personalVoiceDenoise: e.target.checked })
+                        }
+                        className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-600 text-emerald-500"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          ხმაურის შემცირება (Denoise)
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                          აშორებს ოთახის ფონურ გუგუნს, მიკროფონის შიშინსა და დაბალსიხშირიან ხმაურს
+                        </div>
+                      </div>
+                    </label>
+
+                    <label className="flex items-start gap-2.5 rounded-xl border border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] px-3.5 py-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(settings.personalVoiceNormalize)}
+                        onChange={(e) =>
+                          handleManualChange({ personalVoiceNormalize: e.target.checked })
+                        }
+                        className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-600 text-emerald-500"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          ხმამაღლობის გათანაბრება (Loudnorm)
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                          ათანაბრებს ჩუმ და ხმამაღალ მონაკვეთებს მკაფიო სტუდიურ დონეზე (-16 LUFS)
+                        </div>
+                      </div>
+                    </label>
+                  </div>
+                </div>
+              ) : (
+                <>
               <div>
                 <h3 className="mb-3 flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
                   <Volume2 className="h-4 w-4 text-slate-900 dark:text-slate-100" />
@@ -1045,6 +1442,57 @@ export function StepTtsMixCard({
 
                 {previewError && <p className="text-xs text-rose-600 dark:text-rose-400">{previewError}</p>}
               </div>
+
+              {recordedSegCount > 0 && (
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.06] p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                      <Mic className="h-3.5 w-3.5 shrink-0" />
+                      <span>ჩაწერილი ფრაზების დამუშავება ({recordedSegCount} ფრაზა)</span>
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums text-slate-700 dark:text-slate-300">
+                      ხმა {Math.round((settings.personalVoiceVolume ?? 1) * 100)}%
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-slate-800 dark:text-slate-200">
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(settings.personalVoiceDenoise)}
+                        onChange={(e) =>
+                          handleManualChange({ personalVoiceDenoise: e.target.checked })
+                        }
+                        className="h-3.5 w-3.5 rounded text-emerald-500"
+                      />
+                      <span>ხმაურის შემცირება (Denoise)</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(settings.personalVoiceNormalize)}
+                        onChange={(e) =>
+                          handleManualChange({ personalVoiceNormalize: e.target.checked })
+                        }
+                        className="h-3.5 w-3.5 rounded text-emerald-500"
+                      />
+                      <span>ხმამაღლობის გათანაბრება (Loudnorm)</span>
+                    </label>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={1.5}
+                    step={0.05}
+                    value={settings.personalVoiceVolume ?? 1.0}
+                    onChange={(e) =>
+                      handleManualChange({ personalVoiceVolume: Number(e.target.value) })
+                    }
+                    className="studio-range w-full cursor-pointer"
+                  />
+                </div>
+              )}
+                </>
+              )}
             </div>
 
             {/* Right: Background Music & Vocal Suppression */}
@@ -1056,6 +1504,55 @@ export function StepTtsMixCard({
                 </h3>
 
                 <div className="space-y-2.5">
+                  <label
+                    className={`block rounded-xl border px-4 py-3 transition-all cursor-pointer ${
+                      settings.mixMode === 'duck_original'
+                        ? 'border-emerald-500/50 bg-emerald-500/[0.07]'
+                        : 'border-slate-900/10 dark:border-white/[0.07] bg-white dark:bg-[#080b12] hover:border-slate-900/20 dark:hover:border-white/15'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <input
+                        type="radio"
+                        name="mixMode"
+                        checked={settings.mixMode === 'duck_original'}
+                        onChange={() => handleManualChange({ mixMode: 'duck_original' })}
+                        className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                          ორიგინალი ხმის ჩაწევა საუბრისას (Auto-Ducking)
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                          ინარჩუნებს ვიდეოს ორიგინალ აუდიოს ბუნებრივად და რბილად უწევს ხმას, როცა თქვენი ხმა ან გახმოვანება ისმის.
+                        </p>
+
+                        {settings.mixMode === 'duck_original' && (
+                          <div className="mt-3.5 border-t border-slate-900/10 dark:border-white/[0.07] pt-3">
+                            <div className="mb-1.5 flex justify-between text-xs">
+                              <span className="text-slate-600 dark:text-slate-400">
+                                ორიგინალი ფონის დონე
+                              </span>
+                              <span className="font-mono text-slate-900 dark:text-slate-100 tabular-nums">
+                                {Math.round(settings.musicVolume * 100)}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.05}
+                              max={1.0}
+                              step={0.05}
+                              value={settings.musicVolume}
+                              onChange={(e) =>
+                                handleManualChange({ musicVolume: Number(e.target.value) })
+                              }
+                              className="studio-range w-full cursor-pointer"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </label>
                   <label
                     className={`block rounded-xl border px-4 py-3 transition-all cursor-pointer ${
                       settings.mixMode === 'keep_music_free'
@@ -1314,6 +1811,158 @@ export function StepTtsMixCard({
             </div>
           </div>
 
+          {/* Video Branding & Channel Brand Kits Quick Bar (Logo · Intro · Outro) */}
+          {(onOpenBrandKits || onUploadBrandingAsset) && !job.isAudioOnly && (
+            <div className="border-t border-slate-900/10 dark:border-white/[0.06] bg-slate-50/75 dark:bg-[#0b0f17] px-4 py-3 sm:px-6">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                    <Layers className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+                    <span>ვიდეო ბრენდინგი</span>
+                  </span>
+
+                  <span className="inline-flex items-center gap-1 rounded-md border border-slate-900/10 dark:border-white/10 bg-white dark:bg-[#111622] px-2 py-1 text-[11px] text-slate-700 dark:text-slate-300">
+                    <ImageIcon className="h-3 w-3 text-teal-500 shrink-0" />
+                    <span>{job.hasWatermark ? job.watermarkName || 'ლოგო ✓' : 'ლოგო: არა'}</span>
+                    {job.hasWatermark && onDeleteBrandingAsset && (
+                      <button
+                        type="button"
+                        onClick={() => void onDeleteBrandingAsset('watermark')}
+                        aria-label="ლოგოს წაშლა"
+                        className="ml-0.5 text-slate-400 hover:text-rose-500 cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </span>
+
+                  <span className="inline-flex items-center gap-1 rounded-md border border-slate-900/10 dark:border-white/10 bg-white dark:bg-[#111622] px-2 py-1 text-[11px] text-slate-700 dark:text-slate-300">
+                    <Film className="h-3 w-3 text-indigo-500 shrink-0" />
+                    <span>{job.hasIntroVideo ? job.introVideoName || 'ინტრო ✓' : 'ინტრო: არა'}</span>
+                    {job.hasIntroVideo && onDeleteBrandingAsset && (
+                      <button
+                        type="button"
+                        onClick={() => void onDeleteBrandingAsset('intro')}
+                        aria-label="ინტროს წაშლა"
+                        className="ml-0.5 text-slate-400 hover:text-rose-500 cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </span>
+
+                  <span className="inline-flex items-center gap-1 rounded-md border border-slate-900/10 dark:border-white/10 bg-white dark:bg-[#111622] px-2 py-1 text-[11px] text-slate-700 dark:text-slate-300">
+                    <Film className="h-3 w-3 text-amber-500 shrink-0" />
+                    <span>{job.hasOutroVideo ? job.outroVideoName || 'აუტრო ✓' : 'აუტრო: არა'}</span>
+                    {job.hasOutroVideo && onDeleteBrandingAsset && (
+                      <button
+                        type="button"
+                        onClick={() => void onDeleteBrandingAsset('outro')}
+                        aria-label="აუტროს წაშლა"
+                        className="ml-0.5 text-slate-400 hover:text-rose-500 cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </span>
+                </div>
+
+                {onOpenBrandKits && (
+                  <button
+                    type="button"
+                    onClick={onOpenBrandKits}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-teal-600/35 dark:border-teal-400/30 bg-teal-500/10 px-3 py-1.5 text-xs font-semibold text-teal-800 dark:text-teal-300 hover:bg-teal-500/20 transition-colors cursor-pointer"
+                  >
+                    <Layers className="h-3.5 w-3.5 shrink-0" />
+                    <span>ლოგო · ინტრო · ბრენდ-კიტები</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Live 10-Second Mix Audition Strip (Voice + Sidechain Ducking + Mastering) */}
+          <div className="border-t border-slate-900/10 dark:border-white/[0.06] bg-white/80 dark:bg-[#0d1118] px-4 py-3.5 sm:px-6">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex flex-wrap items-center gap-3 min-w-0">
+                <div className="inline-flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  <Headphones className="h-4 w-4 text-[#b45309] dark:text-[#e5a93b] shrink-0" />
+                  <span>
+                    {uiLang === 'en'
+                      ? '10s Live Mix Audition'
+                      : uiLang === 'ru'
+                        ? '10с живое прослушивание микса'
+                        : '10 წამიანი მიქსის მოსმენა რენდერამდე'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {uiLang === 'en' ? 'Start:' : uiLang === 'ru' ? 'Старт:' : 'დაწყება:'}
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(0, Math.floor((job.duration || 10) - 4))}
+                    step={1}
+                    value={Math.min(
+                      mixPreviewStartSec,
+                      Math.max(0, Math.floor((job.duration || 10) - 4)),
+                    )}
+                    onChange={(e) => setMixPreviewStartSec(Number(e.target.value))}
+                    aria-label="მიქსის მოსმენის დაწყების წამი"
+                    className="studio-range w-24 sm:w-32 cursor-pointer"
+                  />
+                  <span className="font-mono text-[11px] tabular-nums text-slate-800 dark:text-slate-200 w-10">
+                    {mixPreviewStartSec}
+                    {secUnit}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {mixPreviewUrl && (
+                  <audio
+                    key={mixPreviewUrl}
+                    controls
+                    autoPlay
+                    src={mixPreviewUrl}
+                    className="h-9 max-w-full sm:w-64"
+                  />
+                )}
+                <button
+                  type="button"
+                  disabled={
+                    mixPreviewLoading ||
+                    isRendering ||
+                    (isPersonalTrackMode ? !job.hasPersonalVoice : segments.length === 0)
+                  }
+                  onClick={() => void handleRunMixPreview()}
+                  className="inline-flex min-h-[38px] items-center justify-center gap-2 rounded-xl border border-[#b45309]/40 dark:border-[#e5a93b]/40 bg-[#b45309]/10 dark:bg-[#e5a93b]/12 px-3.5 py-2 text-xs font-semibold text-[#92400e] dark:text-[#f5c76b] hover:bg-[#b45309]/16 dark:hover:bg-[#e5a93b]/18 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  {mixPreviewLoading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5 fill-current shrink-0" />
+                  )}
+                  <span>
+                    {mixPreviewLoading
+                      ? 'იწყობა მიქსი...'
+                      : uiLang === 'en'
+                        ? 'Audition 10s Mix'
+                        : uiLang === 'ru'
+                          ? 'Слушать 10с микс'
+                          : '10 წმ მიქსის მოსმენა'}
+                  </span>
+                </button>
+              </div>
+            </div>
+            {mixPreviewError && (
+              <p className="mt-2 text-xs text-rose-600 dark:text-rose-400 break-words">
+                {mixPreviewError}
+              </p>
+            )}
+          </div>
+
           {/* Live Signal Chain Preview */}
           <div className="border-t border-slate-900/10 dark:border-white/[0.06] bg-slate-100/90 dark:bg-[#080b12]/90 px-4 py-3 sm:px-6">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 font-mono text-[11px] text-slate-600 dark:text-slate-400 break-words">
@@ -1321,7 +1970,9 @@ export function StepTtsMixCard({
               <span className="text-slate-800 dark:text-slate-200">{voiceShortName}</span>
               <ArrowRight className="h-3 w-3 text-slate-500 shrink-0" />
               <span className="text-slate-800 dark:text-slate-200">
-                44.1kHz PCM ({settings.strictSync ? 'Pause-First · ' : ''}minGap {(settings.minGap ?? 0.08).toFixed(2)}s · ≤{settings.maxAtempo.toFixed(2)}×)
+                {isPersonalTrackMode
+                  ? `44.1kHz PCM (${settings.personalVoiceDenoise ? 'Denoise · ' : ''}${settings.personalVoiceNormalize ? 'Loudnorm · ' : ''}+${(settings.personalVoiceOffsetSec || 0).toFixed(1)}s)`
+                  : `44.1kHz PCM (${settings.strictSync ? 'Pause-First · ' : ''}minGap ${(settings.minGap ?? 0.08).toFixed(2)}s · ≤${settings.maxAtempo.toFixed(2)}×)`}
               </span>
               <ArrowRight className="h-3 w-3 text-slate-500 shrink-0" />
               <span className="text-slate-800 dark:text-slate-200">{mixChainLabel}</span>
@@ -1335,7 +1986,12 @@ export function StepTtsMixCard({
                     : settings.masteringPreset === 'raw_none'
                       ? ''
                       : ' · -14 LUFS'}
-                {settings.embedSubtitles ? ` + ${targetLang.toUpperCase()} VTT/SRT/ASS` : ''}
+                {settings.embedSubtitles && segments.length > 0
+                  ? ` + ${targetLang.toUpperCase()} VTT/SRT/ASS`
+                  : ''}
+                {job.hasWatermark ? ' + ლოგო' : ''}
+                {job.hasIntroVideo ? ' + ინტრო' : ''}
+                {job.hasOutroVideo ? ' + აუტრო' : ''}
               </span>
             </div>
           </div>
@@ -1343,50 +1999,54 @@ export function StepTtsMixCard({
           {/* Sync Settings & Mastering Render CTA */}
           <div className="flex flex-col gap-5 border-t border-slate-900/10 dark:border-white/[0.07] bg-slate-50/90 dark:bg-[#0a0e18] px-4 py-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6">
             <div className="flex w-full flex-col gap-4 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-6">
-              <div className="w-full sm:w-52">
-                <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                    <Sliders className="h-3.5 w-3.5 shrink-0 text-slate-600 dark:text-slate-400" />
-                    <span>{t.mixer.maxSpeedLabel}</span>
-                  </span>
-                  <span className="font-mono font-medium text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
-                    {settings.maxAtempo.toFixed(2)}×
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={1.0}
-                  max={1.8}
-                  step={0.05}
-                  value={settings.maxAtempo}
-                  onChange={(e) => handleManualChange({ maxAtempo: Number(e.target.value) })}
-                  className="studio-range w-full cursor-pointer"
-                />
-              </div>
+              {!isPersonalTrackMode && (
+                <>
+                  <div className="w-full sm:w-52">
+                    <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                        <Sliders className="h-3.5 w-3.5 shrink-0 text-slate-600 dark:text-slate-400" />
+                        <span>{t.mixer.maxSpeedLabel}</span>
+                      </span>
+                      <span className="font-mono font-medium text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
+                        {settings.maxAtempo.toFixed(2)}×
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1.0}
+                      max={1.8}
+                      step={0.05}
+                      value={settings.maxAtempo}
+                      onChange={(e) => handleManualChange({ maxAtempo: Number(e.target.value) })}
+                      className="studio-range w-full cursor-pointer"
+                    />
+                  </div>
 
-              <div className="w-full sm:w-52">
-                <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
-                  <span className="text-slate-700 dark:text-slate-300">
-                    {uiLang === 'en'
-                      ? 'Min Pause (No Slowdown)'
-                      : uiLang === 'ru'
-                        ? 'Мин. пауза (без замедл.)'
-                        : 'მინ. პაუზა (შენელების გარეშე)'}
-                  </span>
-                  <span className="font-mono font-medium text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
-                    {(settings.minGap ?? 0.08).toFixed(2)}{uiLang === 'en' ? 's' : uiLang === 'ru' ? 'с' : 'წმ'}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.05}
-                  max={0.4}
-                  step={0.01}
-                  value={settings.minGap ?? 0.08}
-                  onChange={(e) => handleManualChange({ minGap: Number(e.target.value) })}
-                  className="studio-range w-full cursor-pointer"
-                />
-              </div>
+                  <div className="w-full sm:w-52">
+                    <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-700 dark:text-slate-300">
+                        {uiLang === 'en'
+                          ? 'Min Pause (No Slowdown)'
+                          : uiLang === 'ru'
+                            ? 'Мин. пауза (без замедл.)'
+                            : 'მინ. პაუზა (შენელების გარეშე)'}
+                      </span>
+                      <span className="font-mono font-medium text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
+                        {(settings.minGap ?? 0.08).toFixed(2)}{uiLang === 'en' ? 's' : uiLang === 'ru' ? 'с' : 'წმ'}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={0.4}
+                      step={0.01}
+                      value={settings.minGap ?? 0.08}
+                      onChange={(e) => handleManualChange({ minGap: Number(e.target.value) })}
+                      className="studio-range w-full cursor-pointer"
+                    />
+                  </div>
+                </>
+              )}
 
               <div className="w-full sm:w-auto min-w-0">
                 <label
@@ -1411,27 +2071,31 @@ export function StepTtsMixCard({
               </div>
 
               <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-5">
-                <label className="inline-flex items-start sm:items-center gap-2.5 text-xs sm:text-sm text-slate-800 dark:text-slate-200 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={settings.strictSync}
-                    onChange={(e) => handleManualChange({ strictSync: e.target.checked })}
-                    className="mt-0.5 sm:mt-0 h-4 w-4 shrink-0 rounded border-slate-600 bg-white dark:bg-[#080b12] text-emerald-500"
-                  />
-                  <span>{t.mixer.strictSyncLabel}</span>
-                </label>
+                {!isPersonalTrackMode && (
+                  <label className="inline-flex items-start sm:items-center gap-2.5 text-xs sm:text-sm text-slate-800 dark:text-slate-200 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={settings.strictSync}
+                      onChange={(e) => handleManualChange({ strictSync: e.target.checked })}
+                      className="mt-0.5 sm:mt-0 h-4 w-4 shrink-0 rounded border-slate-600 bg-white dark:bg-[#080b12] text-emerald-500"
+                    />
+                    <span>{t.mixer.strictSyncLabel}</span>
+                  </label>
+                )}
 
-                <label className="inline-flex items-start sm:items-center gap-2.5 text-xs sm:text-sm text-slate-800 dark:text-slate-200 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={settings.embedSubtitles}
-                    onChange={(e) => handleManualChange({ embedSubtitles: e.target.checked })}
-                    className="mt-0.5 sm:mt-0 h-4 w-4 shrink-0 rounded border-slate-600 bg-white dark:bg-[#080b12] text-emerald-500"
-                  />
-                  <span>{t.mixer.embedSubtitlesLabel}</span>
-                </label>
+                {segments.length > 0 && (
+                  <label className="inline-flex items-start sm:items-center gap-2.5 text-xs sm:text-sm text-slate-800 dark:text-slate-200 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={settings.embedSubtitles}
+                      onChange={(e) => handleManualChange({ embedSubtitles: e.target.checked })}
+                      className="mt-0.5 sm:mt-0 h-4 w-4 shrink-0 rounded border-slate-600 bg-white dark:bg-[#080b12] text-emerald-500"
+                    />
+                    <span>{t.mixer.embedSubtitlesLabel}</span>
+                  </label>
+                )}
 
-                {health?.geminiConfigured && (
+                {!isPersonalTrackMode && health?.geminiConfigured && (
                   <div className="inline-flex flex-wrap items-center gap-2">
                     <label className="inline-flex items-start sm:items-center gap-2 text-xs sm:text-sm text-slate-800 dark:text-slate-200 cursor-pointer select-none">
                       <input
@@ -1478,17 +2142,26 @@ export function StepTtsMixCard({
 
             <button
               type="button"
-              disabled={isRendering || segments.length === 0}
+              disabled={
+                isRendering ||
+                (isPersonalTrackMode ? !job.hasPersonalVoice : segments.length === 0)
+              }
               onClick={() => void onStartRender()}
               className="btn-vip-emerald inline-flex w-full sm:w-auto items-center justify-center gap-2.5 rounded-xl px-5 py-3 sm:px-6 text-sm font-semibold leading-snug text-center transition-all disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
             >
               {isRendering ? (
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+              ) : isPersonalTrackMode ? (
+                <Mic className="h-4 w-4 shrink-0" />
               ) : (
                 <Volume2 className="h-4 w-4 shrink-0" />
               )}
               <span>
-                {isRendering ? t.mixer.renderingBtn : t.mixer.renderBtn}
+                {isRendering
+                  ? t.mixer.renderingBtn
+                  : isPersonalTrackMode
+                    ? 'ვიდეოზე პირადი ხმის დადება'
+                    : t.mixer.renderBtn}
               </span>
             </button>
           </div>

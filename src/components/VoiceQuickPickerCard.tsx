@@ -92,7 +92,7 @@ export function VoiceQuickPickerCard({
             {selectedChannel.name}
           </span>
         </div>
-        <div className="grid grid-cols-4 gap-1 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-[#f0ece4] dark:bg-[#080b12] p-0.5">
+        <div className="grid grid-cols-4 gap-1 rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-slate-100 dark:bg-[#0d1118] p-0.5">
           {(
             [
               { id: 'edge' as TtsEngine, label: 'Edge', disabled: false },

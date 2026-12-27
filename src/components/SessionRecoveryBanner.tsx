@@ -29,7 +29,7 @@ export function SessionRecoveryBanner({
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3 min-w-0">
-          <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-[#f0ece4] dark:bg-[#080b12] text-slate-900 dark:text-slate-100">
+          <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-900/10 dark:border-white/[0.08] bg-slate-100 dark:bg-[#0d1118] text-slate-900 dark:text-slate-100">
             <ShieldAlert className="h-4 w-4" />
           </div>
 

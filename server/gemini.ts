@@ -796,3 +796,358 @@ export async function polishGeorgianTtsTextWithGemini(
     .map((i) => ({ id: Number(i.id), tts_text: String(i.tts_text).trim() }));
 }
 
+const VALID_VOICE_PROFILES = new Set([
+  'man',
+  'woman',
+  'child',
+  'old_man',
+  'old_woman',
+  'young_man',
+  'young_woman',
+  'narrator',
+]);
+
+export interface DiarizationSpeakerSuggestion {
+  channelId: string;
+  name: string;
+  voiceProfile: 'man' | 'woman' | 'child' | 'old_man' | 'old_woman' | 'young_man' | 'young_woman' | 'narrator';
+}
+
+export interface DiarizationResult {
+  speakers: DiarizationSpeakerSuggestion[];
+  assignments: Array<{
+    id: number;
+    channelId: string;
+    speaker: string;
+    voiceProfile: DiarizationSpeakerSuggestion['voiceProfile'];
+  }>;
+}
+
+/**
+ * Automatically distinguishes speakers across dialogue/interview segments and maps each phrase
+ * to consistent speaker channels (ch1..ch4) and vocal profiles.
+ */
+export async function diarizeSpeakersWithGemini(
+  segments: Array<{ id: number; start: number; end: number; original?: string; text: string }>,
+  targetLang: TargetLanguageCode = 'ka',
+): Promise<DiarizationResult> {
+  const ai = getAiClient();
+  if (!ai) {
+    throw new Error('GEMINI_API_KEY არ არის კონფიგურირებული სერვერზე — შეამოწმეთ Settings → Secrets.');
+  }
+
+  const compact = segments.slice(0, 140).map((s) => ({
+    id: Number(s.id),
+    start: Number(s.start.toFixed(2)),
+    end: Number(s.end.toFixed(2)),
+    original: String(s.original || '').trim().slice(0, 180),
+    text: String(s.text || '').trim().slice(0, 220),
+  }));
+  if (compact.length === 0) {
+    throw new Error('მოსაუბრეების ამოსაცნობად სეგმენტები ცარიელია.');
+  }
+
+  const targetSpec = getTargetLanguageSpec(targetLang);
+  const schema = {
+    type: 'object',
+    properties: {
+      speakers: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            channelId: { type: 'string', enum: ['ch1', 'ch2', 'ch3', 'ch4'] },
+            name: { type: 'string' },
+            voiceProfile: {
+              type: 'string',
+              enum: ['man', 'woman', 'child', 'old_man', 'old_woman', 'young_man', 'young_woman', 'narrator'],
+            },
+          },
+          required: ['channelId', 'name', 'voiceProfile'],
+        },
+      },
+      assignments: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'number' },
+            channelId: { type: 'string', enum: ['ch1', 'ch2', 'ch3', 'ch4'] },
+            speaker: { type: 'string' },
+          },
+          required: ['id', 'channelId', 'speaker'],
+        },
+      },
+    },
+    required: ['speakers', 'assignments'],
+  };
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-helium',
+    system_instruction: [
+      'You are an expert audio dubbing director performing speaker diarization on timed video dialogue.',
+      'Detect turn-taking cues (questions/answers, interviewer vs guest, conversational shifts, gender/age clues, narration vs quote) to identify 1 to 4 distinct speakers.',
+      `Label speaker names naturally in ${targetSpec.promptName} (e.g., "წამყვანი", "სტუმარი", "მთხრობელი", "ქალი 1", "კაცი 1").`,
+      'Assign every segment id to one of ch1..ch4 matching the speakers list. If only one person speaks, use ch1.',
+      'Return ONLY valid JSON matching the schema.',
+    ].join('\n'),
+    input: JSON.stringify({ segments: compact }),
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema,
+    },
+    generation_config: { thinking_level: 'low' },
+    store: false,
+  });
+
+  const raw = (interaction.output_text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  let parsed: {
+    speakers?: Array<{ channelId?: string; name?: string; voiceProfile?: string }>;
+    assignments?: Array<{ id?: number; channelId?: string; speaker?: string }>;
+  };
+  try {
+    parsed = JSON.parse(raw) as typeof parsed;
+  } catch {
+    throw new Error('მოსაუბრეების ავტო-გარჩევის პასუხი ვერ დამუშავდა.');
+  }
+
+  const speakers: DiarizationSpeakerSuggestion[] = [];
+  const seenCh = new Set<string>();
+  for (const sp of parsed.speakers || []) {
+    const chId = sp.channelId === 'ch2' || sp.channelId === 'ch3' || sp.channelId === 'ch4' ? sp.channelId : 'ch1';
+    if (seenCh.has(chId)) continue;
+    seenCh.add(chId);
+    const vp = VALID_VOICE_PROFILES.has(String(sp.voiceProfile))
+      ? (sp.voiceProfile as DiarizationSpeakerSuggestion['voiceProfile'])
+      : chId === 'ch2'
+        ? 'woman'
+        : 'man';
+    speakers.push({
+      channelId: chId,
+      name: String(sp.name || `სპიკერი ${speakers.length + 1}`).trim().slice(0, 32),
+      voiceProfile: vp,
+    });
+  }
+  if (speakers.length === 0) {
+    speakers.push({ channelId: 'ch1', name: 'მთავარი ხმა', voiceProfile: 'man' });
+  }
+  const speakerByCh = new Map(speakers.map((s) => [s.channelId, s]));
+
+  const assignments = (parsed.assignments || [])
+    .filter((a) => a && Number.isFinite(Number(a.id)))
+    .map((a) => {
+      const chId = speakerByCh.has(String(a.channelId)) ? String(a.channelId) : speakers[0].channelId;
+      const sp = speakerByCh.get(chId) || speakers[0];
+      return {
+        id: Number(a.id),
+        channelId: chId,
+        speaker: String(a.speaker || sp.name).trim().slice(0, 32),
+        voiceProfile: sp.voiceProfile,
+      };
+    });
+
+  return { speakers, assignments };
+}
+
+export interface ViralClipSuggestion {
+  id: string;
+  title: string;
+  hookReason: string;
+  startSec: number;
+  endSec: number;
+  score: number;
+}
+
+/**
+ * Finds the top 3-5 highest-retention 15-55s moments in a timed transcript for 9:16 Reels/Shorts export.
+ */
+export async function findViralClipsWithGemini(params: {
+  segments: Array<{ start: number; end: number; text: string }>;
+  durationSec: number;
+  title?: string;
+}): Promise<ViralClipSuggestion[]> {
+  const ai = getAiClient();
+  if (!ai) {
+    throw new Error('GEMINI_API_KEY არ არის კონფიგურირებული სერვერზე — შეამოწმეთ Settings → Secrets.');
+  }
+
+  const compact = params.segments
+    .slice(0, 180)
+    .map((s) => ({
+      start: Number(s.start.toFixed(1)),
+      end: Number(s.end.toFixed(1)),
+      text: String(s.text || '').trim().slice(0, 180),
+    }))
+    .filter((s) => s.text);
+  if (compact.length === 0) {
+    throw new Error('ვირუსული მომენტების საპოვნელად სეგმენტები ცარიელია.');
+  }
+
+  const maxDur = Math.max(5, Number(params.durationSec) || compact[compact.length - 1].end || 30);
+  const schema = {
+    type: 'object',
+    properties: {
+      clips: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            hookReason: { type: 'string' },
+            startSec: { type: 'number' },
+            endSec: { type: 'number' },
+            score: { type: 'number' },
+          },
+          required: ['title', 'hookReason', 'startSec', 'endSec', 'score'],
+        },
+      },
+    },
+    required: ['clips'],
+  };
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-helium',
+    system_instruction: [
+      'You are a viral short-form video strategist (Reels / TikTok / YouTube Shorts).',
+      'Analyze the timed Georgian transcript and pick the top 3 to 5 standalone, high-retention moments (ideally 15 to 55 seconds each, or shorter if the whole video is short).',
+      'Write punchy Georgian titles and short 1-sentence hook explanations (why viewers will stop scrolling).',
+      `Keep startSec and endSec strictly within [0, ${maxDur.toFixed(1)}] and align boundaries to sentence starts/ends. Score from 65 to 99.`,
+      'Return ONLY valid JSON matching the schema.',
+    ].join('\n'),
+    input: JSON.stringify({
+      title: String(params.title || 'ვიდეო').slice(0, 120),
+      durationSec: Number(maxDur.toFixed(1)),
+      segments: compact,
+    }),
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema,
+    },
+    generation_config: { thinking_level: 'low' },
+    store: false,
+  });
+
+  const raw = (interaction.output_text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  let parsed: {
+    clips?: Array<{
+      title?: string;
+      hookReason?: string;
+      startSec?: number;
+      endSec?: number;
+      score?: number;
+    }>;
+  };
+  try {
+    parsed = JSON.parse(raw) as typeof parsed;
+  } catch {
+    throw new Error('ვირუსული მომენტების ანალიზი ვერ დამუშავდა.');
+  }
+
+  return (parsed.clips || [])
+    .slice(0, 5)
+    .map((c, idx) => {
+      const s = Math.max(0, Math.min(maxDur - 2, Number(c.startSec) || 0));
+      const e = Math.max(s + 2, Math.min(maxDur, Number(c.endSec) || Math.min(maxDur, s + 25)));
+      return {
+        id: `clip_${idx + 1}`,
+        title: String(c.title || `მომენტი #${idx + 1}`).trim().slice(0, 80),
+        hookReason: String(c.hookReason || 'ძლიერი ჰუკი და დინამიკური აზრი').trim().slice(0, 160),
+        startSec: Number(s.toFixed(1)),
+        endSec: Number(e.toFixed(1)),
+        score: Math.max(50, Math.min(99, Math.round(Number(c.score) || 85))),
+      };
+    })
+    .sort((a, b) => b.score - a.score);
+}
+
+/**
+ * Directs expressive per-segment emotion tags and natural breathing pauses (pauseAfterMs)
+ * so Georgian dubbing sounds lively and human instead of monotonous.
+ */
+export async function directEmotionsAndPausesWithGemini(
+  segments: Array<{ id: number; text: string; original?: string }>,
+): Promise<Array<{ id: number; emotion: SegmentEmotion; pauseAfterMs: number }>> {
+  const ai = getAiClient();
+  if (!ai) {
+    throw new Error('GEMINI_API_KEY არ არის კონფიგურირებული სერვერზე — შეამოწმეთ Settings → Secrets.');
+  }
+
+  const compact = segments
+    .slice(0, 140)
+    .map((s) => ({
+      id: Number(s.id),
+      text: String(s.text || '').trim().slice(0, 240),
+    }))
+    .filter((s) => s.text);
+  if (compact.length === 0) return [];
+
+  const schema = {
+    type: 'object',
+    properties: {
+      items: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'number' },
+            emotion: {
+              type: 'string',
+              enum: [
+                'neutral',
+                'cheerful',
+                'calm',
+                'dramatic',
+                'whisper',
+                'news',
+                'sad',
+              ],
+            },
+            pauseAfterMs: { type: 'number' },
+          },
+          required: ['id', 'emotion', 'pauseAfterMs'],
+        },
+      },
+    },
+    required: ['items'],
+  };
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-helium',
+    system_instruction: [
+      'You are a Georgian voice acting & dubbing director.',
+      'For each numbered line, assign the most fitting vocal emotion from the enum (neutral, cheerful, calm, dramatic, whisper, news, sad) and a natural pauseAfterMs (0 to 700 ms; e.g., 120ms for fast continuity, 350-650ms after dramatic reveals, questions, or topic shifts).',
+      'Be expressive where warranted, keep informational lines calm/neutral/news, and use whisper or sad only when clearly motivated.',
+      'Return ONLY valid JSON matching the schema.',
+    ].join('\n'),
+    input: JSON.stringify({ segments: compact }),
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema,
+    },
+    generation_config: { thinking_level: 'low' },
+    store: false,
+  });
+
+  const raw = (interaction.output_text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+  let parsed: {
+    items?: Array<{ id?: number; emotion?: string; pauseAfterMs?: number }>;
+  };
+  try {
+    parsed = JSON.parse(raw) as typeof parsed;
+  } catch {
+    throw new Error('ემოციების AI რეჟისორის პასუხი ვერ დამუშავდა.');
+  }
+
+  return (parsed.items || [])
+    .filter((i) => i && Number.isFinite(Number(i.id)))
+    .map((i) => ({
+      id: Number(i.id),
+      emotion: VALID_EMOTIONS.has(i.emotion as SegmentEmotion)
+        ? (i.emotion as SegmentEmotion)
+        : 'neutral',
+      pauseAfterMs: Math.max(0, Math.min(800, Math.round(Number(i.pauseAfterMs) || 180))),
+    }));
+}

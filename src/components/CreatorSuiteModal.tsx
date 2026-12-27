@@ -155,6 +155,7 @@ export const CreatorSuiteModal: React.FC<CreatorSuiteModalProps> = ({
   const [batchTitle, setBatchTitle] = useState('');
   const [batchText, setBatchText] = useState('');
   const [batchRunning, setBatchRunning] = useState(false);
+  const batchCancelRef = useRef(false);
 
   // YouTube Pack state
   const [ytLoading, setYtLoading] = useState(false);
@@ -396,10 +397,12 @@ export const CreatorSuiteModal: React.FC<CreatorSuiteModalProps> = ({
   const handleRunBatchQueue = async () => {
     const queued = batchItems.filter((i) => i.status === 'queued' || i.status === 'error');
     if (queued.length === 0) return;
+    batchCancelRef.current = false;
     setBatchRunning(true);
     setErrorMsg('');
 
     for (const item of queued) {
+      if (batchCancelRef.current) break;
       setBatchItems((prev) =>
         prev.map((x) => (x.id === item.id ? { ...x, status: 'running', progress: 12, error: undefined } : x)),
       );
@@ -431,8 +434,11 @@ export const CreatorSuiteModal: React.FC<CreatorSuiteModalProps> = ({
         let done = false;
         for (let attempt = 0; attempt < 90; attempt++) {
           await new Promise((r) => setTimeout(r, 1200));
-          const stRes = await fetch(`/api/job/${encodeURIComponent(jobId)}`);
+          const stRes = await fetch(`/api/status/${encodeURIComponent(jobId)}`);
           const stData = (await stRes.json()) as { status?: string; progress?: number; error?: string };
+          if (!stRes.ok) {
+            throw new Error(stData.error || 'სტატუსის წაკითხვა ვერ მოხერხდა.');
+          }
           if (stData.status === 'completed') {
             setBatchItems((prev) =>
               prev.map((x) => (x.id === item.id ? { ...x, status: 'done', progress: 100, jobId } : x)),
@@ -566,7 +572,7 @@ export const CreatorSuiteModal: React.FC<CreatorSuiteModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-      <div className="w-full max-w-5xl max-h-[92vh] rounded-2xl border border-[#d4a853]/30 bg-[#f5f3ee] dark:bg-[#080b12] text-[#1e1b16] dark:text-[#eef1f6] shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full max-w-5xl max-h-[92vh] rounded-2xl border border-slate-900/12 dark:border-white/10 bg-[#f6f7fa] dark:bg-[#0d1118] text-slate-900 dark:text-slate-100 shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-4 sm:px-6 py-3.5 border-b border-[#d8d0c0] dark:border-[#1c2333] bg-white/80 dark:bg-[#0a0e18] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -1260,25 +1266,71 @@ export const CreatorSuiteModal: React.FC<CreatorSuiteModalProps> = ({
                   placeholder="ჩასვით ტექსტი ან JSON სეგმენტები რიგში დასამატებლად..."
                   className="w-full rounded-lg border border-[#d8d0c0] dark:border-[#242c3e] bg-transparent p-2.5 text-xs"
                 />
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={!batchText.trim()}
-                    onClick={handleAddBatchItem}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#d4a853]/40 bg-[#d4a853]/15 px-3.5 py-2 text-xs font-bold text-[#855c12] dark:text-[#f4d794] disabled:opacity-45 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>რიგში დამატება</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={batchRunning || !batchItems.some((i) => i.status === 'queued' || i.status === 'error')}
-                    onClick={handleRunBatchQueue}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#d4a853] to-[#b8862d] px-4 py-2 text-xs font-bold text-[#0b0e15] disabled:opacity-45 cursor-pointer"
-                  >
-                    {batchRunning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-                    <span>{batchRunning ? 'მუშავდება...' : 'ყველას ავტო-გახმოვანება'}</span>
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={!batchText.trim()}
+                      onClick={handleAddBatchItem}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#b45309]/40 dark:border-[#e5a93b]/40 bg-[#b45309]/10 dark:bg-[#e5a93b]/12 px-3.5 py-2 text-xs font-semibold text-[#92400e] dark:text-[#f5c76b] disabled:opacity-45 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>რიგში დამატება</span>
+                    </button>
+                    {batchRunning ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          batchCancelRef.current = true;
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>რიგის შეჩერება</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!batchItems.some((i) => i.status === 'queued' || i.status === 'error')}
+                        onClick={handleRunBatchQueue}
+                        className="btn-vip-gold inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-45 cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        <span>ყველას ავტო-გახმოვანება</span>
+                      </button>
+                    )}
+                    {!batchRunning && batchItems.some((i) => i.status === 'error') && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBatchItems((prev) =>
+                            prev.map((x) =>
+                              x.status === 'error' ? { ...x, status: 'queued', progress: 0, error: undefined } : x,
+                            ),
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/10 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>შეცდომების გამეორება</span>
+                      </button>
+                    )}
+                    {!batchRunning && batchItems.some((i) => i.status === 'done') && (
+                      <button
+                        type="button"
+                        onClick={() => setBatchItems((prev) => prev.filter((x) => x.status !== 'done'))}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/12 dark:border-white/10 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>დასრულებულების წაშლა</span>
+                      </button>
+                    )}
+                  </div>
+                  {batchItems.length > 0 && (
+                    <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                      {batchItems.filter((i) => i.status === 'done').length}/{batchItems.length} მზადაა
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -1379,7 +1431,7 @@ export const CreatorSuiteModal: React.FC<CreatorSuiteModalProps> = ({
                     </div>
                     <ul className="space-y-1 text-xs">
                       {ytPack.titles.map((t, i) => (
-                        <li key={i} className="rounded-lg bg-[#f5f3ee] dark:bg-[#0c111d] px-2.5 py-1.5">{i + 1}. {t}</li>
+                        <li key={i} className="rounded-lg bg-slate-100 dark:bg-[#0c111d] px-2.5 py-1.5">{i + 1}. {t}</li>
                       ))}
                     </ul>
                   </div>
@@ -1479,7 +1531,7 @@ export const CreatorSuiteModal: React.FC<CreatorSuiteModalProps> = ({
                     <input
                       readOnly
                       value={shareUrl}
-                      className="flex-1 min-w-[200px] rounded-lg border border-[#d8d0c0] dark:border-[#242c3e] bg-white dark:bg-[#080c14] px-3 py-1.5 text-xs font-mono"
+                      className="w-full sm:flex-1 sm:min-w-[200px] min-w-0 rounded-lg border border-[#d8d0c0] dark:border-[#242c3e] bg-white dark:bg-[#080c14] px-3 py-1.5 text-xs font-mono"
                     />
                     <button
                       type="button"

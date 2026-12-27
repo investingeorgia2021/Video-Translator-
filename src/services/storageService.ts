@@ -338,7 +338,9 @@ export async function loadCloudProjects(uid: string): Promise<SavedProjectRecord
             ? (d.speakerChannels as SpeakerChannel[])
             : DEFAULT_SPEAKER_CHANNELS.slice(0, 2),
         mixMode:
-          d.mixMode === 'pure_georgian' || d.mixMode === 'custom_bg_or_ai'
+          d.mixMode === 'pure_georgian' ||
+          d.mixMode === 'custom_bg_or_ai' ||
+          d.mixMode === 'duck_original'
             ? (d.mixMode as MixMode)
             : 'keep_music_free',
         musicVolume: Number(d.musicVolume ?? 0.5),

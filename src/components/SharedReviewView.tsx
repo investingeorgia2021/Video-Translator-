@@ -149,7 +149,7 @@ export const SharedReviewView: React.FC<SharedReviewViewProps> = ({ token, onExi
   const origAudioUrl = pkg ? `/api/file/${encodeURIComponent(pkg.jobId)}/original_audio` : '';
 
   return (
-    <div className="min-h-screen bg-[#f5f3ee] dark:bg-[#07090e] text-[#1e1b16] dark:text-[#eef1f6] px-4 py-6 sm:px-8">
+    <div className="min-h-screen bg-[#f6f7fa] dark:bg-[#090b10] text-slate-900 dark:text-slate-100 px-4 py-6 sm:px-8">
       <div className="max-w-5xl mx-auto space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
@@ -201,7 +201,7 @@ export const SharedReviewView: React.FC<SharedReviewViewProps> = ({ token, onExi
 
               {/* Before / After A/B Switcher */}
               {pkg.hasOriginalAudio && (
-                <div className="inline-flex rounded-xl border border-[#d8d0c0] dark:border-[#242c3e] bg-[#f5f3ee] dark:bg-[#070a11] p-1 gap-1">
+                <div className="inline-flex rounded-xl border border-slate-900/12 dark:border-white/10 bg-slate-100 dark:bg-[#0d1118] p-1 gap-1">
                   <button
                     type="button"
                     onClick={() => switchAb('original')}

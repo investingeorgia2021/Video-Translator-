@@ -318,7 +318,7 @@ export function ChannelImporterView({
                   <button
                     type="button"
                     onClick={() => void runInspect(ch.url)}
-                    className="rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-[#b8862d]/40 dark:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-slate-900 dark:text-slate-100 transition-colors cursor-pointer"
+                    className="rounded-lg border border-slate-900/12 dark:border-white/10 bg-white dark:bg-[#080b12] px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-[#b8862d]/40 dark:hover:border-[#d4a853]/35 hover:text-zinc-900 dark:hover:text-[#f4d794] transition-colors cursor-pointer"
                   >
                     {t.channels.viewVideosBtn}
                   </button>
